@@ -1,149 +1,117 @@
 <!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>График</title>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Кабинет</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-  body{margin:0;padding:12px;font-family:-apple-system,Roboto,sans-serif;
-    background:var(--tg-theme-bg-color,#fff);color:var(--tg-theme-text-color,#000)}
-  .head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
-  .head b{text-transform:capitalize;font-size:18px}
-  button{font:inherit;border:0;border-radius:10px;cursor:pointer;color:inherit;
-    background:var(--tg-theme-secondary-bg-color,#eee)}
-  .nav{width:40px;height:40px;font-size:20px}
-  .grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
-  .wd{font-size:12px;opacity:.6;padding:4px 0}
-  .day{height:40px}
-  .day.on{background:var(--tg-theme-button-color,#2481cc);color:var(--tg-theme-button-text-color,#fff)}
-  .day.lock{background:#2e9e4f;color:#fff}
-  .day:disabled{opacity:.3}
-  h3{margin:16px 0 8px;font-size:15px}
-  .row{display:flex;align-items:center;gap:6px;margin-bottom:6px}
-  .row span{flex:1;font-size:14px}
-  .pl{padding:8px 10px;font-size:13px}
-  .pl.active{background:var(--tg-theme-button-color,#2481cc);color:var(--tg-theme-button-text-color,#fff)}
-  #save{width:100%;padding:14px;margin-top:12px;font-size:16px;
-    background:var(--tg-theme-button-color,#2481cc);color:var(--tg-theme-button-text-color,#fff)}
-  #msg{text-align:center;margin-top:10px;font-size:14px;min-height:20px}
-</style>
-</head>
-<body>
-<div class="head">
-  <button class="nav" id="prev">‹</button><b id="title"></b><button class="nav" id="next">›</button>
-</div>
-<div class="grid" id="grid"></div>
-<h3>Выбранные дни и площадка:</h3>
-<div id="list"></div>
-<button id="save">Сохранить</button>
-<div id="msg"></div>
-
+:root{--p:#a53bff;--card:#1a0b3d;--br:#5b2bd6}
+*{box-sizing:border-box}
+body{margin:0;padding:12px 12px 84px;font-family:-apple-system,Roboto,sans-serif;color:#fff;
+ background:radial-gradient(circle at 50% 0,#3a1099,#0b0420 60%) fixed;min-height:100vh}
+h2{margin:4px 0 12px;font-size:20px}
+.card,.it,.day,.row{background:var(--card);border:1px solid var(--br);border-radius:16px;box-shadow:0 0 14px #6a1bff55}
+.card{padding:12px;margin-bottom:10px}
+.who{display:flex;gap:12px;align-items:center}
+.av{width:56px;height:56px;border-radius:50%;object-fit:cover;background:var(--p);display:flex;align-items:center;justify-content:center;font-size:22px;border:2px solid var(--p);flex:none}
+.sm .av{width:36px;height:36px;font-size:15px}
+.badge{display:inline-block;padding:3px 12px;border-radius:12px;background:#5b2bd6;font-size:13px;margin-top:4px}
+.stats{display:flex;gap:8px;margin-bottom:10px}
+.stats .card{flex:1;text-align:center;margin:0}.stats b{display:block;font-size:22px;margin-top:4px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button,select,input{font:inherit;color:#fff;border:1px solid var(--br);border-radius:12px;background:#27105a;padding:10px}
+.big{background:linear-gradient(90deg,#8a2bff,#c13bff);border:0;padding:14px;font-weight:600;width:100%;margin-bottom:10px}
+.tag{display:inline-block;min-width:38px;text-align:center;padding:3px 8px;border-radius:8px;font-weight:700;font-size:13px}
+.nav2{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.day{display:flex;gap:8px;padding:8px;margin-bottom:6px}.dn{width:44px;font-weight:700}.dn small{display:block;font-weight:400;opacity:.6}
+.dr{flex:1}.it{padding:6px 8px;margin-bottom:4px;font-size:13px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;box-shadow:none}
+.it i{margin-left:auto;font-style:normal}
+.row{display:flex;gap:10px;align-items:center;padding:10px;margin-bottom:8px}.row .g{flex:1;font-size:14px}.row small{opacity:.65;display:block}
+.st{padding:3px 10px;border-radius:10px;font-size:12px;background:#5b2bd6}.approved{background:#12a150}.rejected{background:#d62b2b}
+.neg{color:#ff4d5e}.pos{color:#3ddc84}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#12062e;border-top:1px solid var(--br);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+nav button{flex:1;border:0;background:none;font-size:11px;padding:6px 0;border-radius:12px}nav button span{display:block;font-size:20px}
+nav .on{background:#5b2bd6}
+form,.f{display:grid;gap:8px}.err{color:#ff4d5e;text-align:center}
+</style></head><body>
+<div id="app"></div><nav id="nav"></nav>
 <script>
-// !!! Впишите адрес вашего сервера на Render (без слэша в конце) !!!
-const API_URL = "https://bot-6x4q.onrender.com";
+// !!! Адрес вашего сервера на Render (без слэша в конце) !!!
+const API="https://ВАШ-СЕРВИС.onrender.com";
+const tg=Telegram.WebApp;tg.ready();tg.expand();
+const PL={Ozon:{c:"#1e6bff",n:"Ozon",t:"12:00–21:00",a:"ул. Мира, д. 10"},
+ WB:{c:"#a020f0",n:"WB",t:"09:00–18:00",a:"ул. Ленина, д. 15"},
+ Yandex:{c:"#ffd800",k:"#000",n:"ЯМ",t:"09:00–18:00",a:"ул. Садовая, д. 8"}};
+const TABS={employee:[["home","🏠","Главная"],["sch","📅","График"],["req","📝","Заявки"],["fin","❗","Штрафы"],["prof","👤","Профиль"]],
+ boss:[["home","🏠","Главная"],["team","👥","Команда"],["sch","📅","График"],["req","📝","Заявки"],["fin","❗","Штрафы"],["prof","👤","Профиль"]]};
+const ST={pending:"Ожидает",approved:"Одобрено",rejected:"Отклонено"};
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const pad=n=>String(n).padStart(2,"0");
+const iso=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+const fmt=d=>pad(d.getDate())+"."+pad(d.getMonth()+1);
+const add=(d,n)=>{d=new Date(d);d.setDate(d.getDate()+n);return d};
+const mon=d=>{d=new Date(d);d.setDate(d.getDate()-(d.getDay()+6)%7);d.setHours(0,0,0,0);return d};
+let me,tab="home",wk=mon(new Date());
+async function api(p,body){
+ const r=await fetch(API+p,{method:body?"POST":"GET",headers:{"Content-Type":"application/json","X-Init-Data":tg.initData},body:body?JSON.stringify(body):undefined});
+ const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.detail||("Ошибка "+r.status));return j}
+const tag=p=>`<span class="tag" style="background:${PL[p].c};color:${PL[p].k||"#fff"}">${PL[p].n}</span>`;
+const av=(n,ph)=>ph?`<img class="av" src="${esc(ph)}">`:`<div class="av">${esc((n||"?")[0])}</div>`;
+const sum=a=>a.reduce((s,x)=>s+(x.type=="bonus"?x.amount:-x.amount),0);
+const money=n=>(n>0?"+":"")+n.toLocaleString("ru-RU")+" ₽";
+async function act(fn){try{await fn();go()}catch(e){alert("❌ "+e.message)}}
+const asg=(id,d,v)=>act(()=>api("/api/assign",{employee_id:id,date:d,assigned:v}));
+const decide=(id,s)=>act(()=>api("/api/requests/"+id,{status:s}));
+const newReq=()=>act(()=>api("/api/requests",{type:q("rt").value,date:q("rd").value,comment:q("rc").value}));
+const newAdj=()=>act(()=>api("/api/adjustments",{employee_id:+q("ae").value,type:q("at").value,amount:+q("am").value,comment:q("ac").value}));
+const q=id=>document.getElementById(id);
 
-const tg = window.Telegram.WebApp;
-tg.ready(); tg.expand();
-
-const PLATFORMS = [["Ozon","Ozon"],["WB","WB"],["Yandex","Яндекс"]];
-const sel = {};            // дата -> площадка ("" если ещё не выбрана)
-const locked = new Set();  // дни, на которые начальник уже поставил в график
-const pad = n => String(n).padStart(2, "0");
-const key = (y, m, d) => `${y}-${pad(m+1)}-${pad(d)}`;
-const now = new Date();
-const today = key(now.getFullYear(), now.getMonth(), now.getDate());
-let view = new Date(now.getFullYear(), now.getMonth(), 1);
-const $ = id => document.getElementById(id);
-
-async function api(path, opts = {}) {
-  const r = await fetch(API_URL + path, {
-    ...opts,
-    headers: {"Content-Type": "application/json", "X-Init-Data": tg.initData}
-  }); // <--- Вот здесь была пропущена закрывающая скобка
-
-  if (!r.ok) {
-    const e = await r.json().catch(() => ({}));
-    throw new Error(e.detail || ("Ошибка " + r.status));
-  }
-  return r.json();
-}
-
-function renderCal() {
-  const y = view.getFullYear(), m = view.getMonth();
-  $("title").textContent = view.toLocaleDateString("ru-RU", {month: "long", year: "numeric"});
-  let h = ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].map(w => `<div class="wd">${w}</div>`).join("");
-  const offset = (new Date(y, m, 1).getDay() + 6) % 7;
-  for (let i = 0; i < offset; i++) h += "<span></span>";
-  const n = new Date(y, m + 1, 0).getDate();
-  for (let d = 1; d <= n; d++) {
-    const k = key(y, m, d);
-    const cls = ["day"];
-    if (k in sel) cls.push("on");
-    if (locked.has(k)) cls.push("lock");
-    h += `<button class="${cls.join(" ")}" data-k="${k}" ${k < today ? "disabled" : ""}>${d}</button>`;
-  }
-  $("grid").innerHTML = h;
-}
-
-function renderList() {
-  const keys = Object.keys(sel).sort();
-  if (!keys.length) { $("list").innerHTML = "<div style='opacity:.6;font-size:14px'>Нажмите на дни в календаре</div>"; return; }
-  $("list").innerHTML = keys.map(k => {
-    const label = new Date(k + "T00:00:00").toLocaleDateString("ru-RU", {weekday: "short", day: "numeric", month: "short"});
-    if (locked.has(k)) {
-      const p = PLATFORMS.find(x => x[0] === sel[k])[1];
-      return `<div class="row"><span>${label}</span><b>✅ в графике: ${p}</b></div>`;
-    }
-    const btns = PLATFORMS.map(([v, t]) =>
-      `<button class="pl ${sel[k] === v ? "active" : ""}" data-k="${k}" data-p="${v}">${t}</button>`).join("");
-    return `<div class="row"><span>${label}</span>${btns}</div>`;
-  }).join("");
-}
-
-function render() { renderCal(); renderList(); }
-
-$("grid").onclick = e => {
-  const k = e.target.dataset.k;
-  if (!k || locked.has(k)) return;
-  if (k in sel) delete sel[k]; else sel[k] = "";
-  render();
+const V={
+ async home(){
+  const t=iso(new Date()),rows=await api(`/api/schedule?date_from=${t}&date_to=${iso(add(new Date(),30))}`),adj=await api("/api/adjustments");
+  if(me.role=="boss"){
+   const st=await api("/api/staff"),rq=await api("/api/requests");
+   return `<h2>👑 Кабинет начальника</h2><div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">Начальник</span></div></div>
+   <div class="stats"><div class="card">👥<b>${st.length}</b>Сотрудников</div><div class="card">📅<b>${rows.filter(r=>r.date==t&&r.is_assigned).length}</b>Сегодня</div><div class="card">📝<b>${rq.filter(r=>r.status=="pending").length}</b>Заявок</div></div>
+   <div class="grid">${[["team","👥 Команда"],["sch","📅 График"],["req","📝 Заявки"],["fin","❗ Штрафы"]].map(x=>`<button class="card" onclick="go('${x[0]}')">${x[1]}</button>`).join("")}</div>`}
+  const mine=rows.filter(r=>r.is_assigned),td=mine.find(r=>r.date==t);
+  return `<h2>👤 Личный кабинет</h2><div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">Сотрудник</span></div></div>
+  <div class="stats"><div class="card">📅<b>${mine.length}</b>Ближайших смен</div><div class="card">💰<b>${money(sum(adj))}</b>Баланс</div></div>
+  <div class="card"><b>Сегодняшняя смена</b><br>${td?`${PL[td.platform].t} ${tag(td.platform)} ${PL[td.platform].a}<br><span class="st approved">Смена подтверждена ✓</span>`:"Сегодня выходной"}</div>
+  <button class="big" onclick="location.href='days.html'">📅 Отметить дни, когда могу выйти</button>`},
+ async sch(){
+  const rows=await api(`/api/schedule?date_from=${iso(wk)}&date_to=${iso(add(wk,6))}`),boss=me.role=="boss";
+  let h=`<h2>📅 График</h2><div class="nav2"><button onclick="wk=add(wk,-7);go()">‹</button><b>${fmt(wk)} – ${fmt(add(wk,6))}</b><button onclick="wk=add(wk,7);go()">›</button></div>`;
+  for(let i=0;i<7;i++){const d=iso(add(wk,i)),rs=rows.filter(r=>r.date==d);
+   h+=`<div class="day"><div class="dn">${["Пн","Вт","Ср","Чт","Пт","Сб","Вс"][i]}<small>${fmt(add(wk,i))}</small></div><div class="dr">`+
+   (rs.length?rs.map(r=>boss?`<div class="it" onclick="asg(${r.telegram_id},'${d}',${!r.is_assigned})">${esc(r.name)} ${tag(r.platform)}<i>${r.is_assigned?"✅":"⬜"}</i></div>`
+    :`<div class="it">${PL[r.platform].t} ${tag(r.platform)} ${PL[r.platform].a}<i>${r.is_assigned?"✅":"⏳"}</i></div>`).join(""):`<div class="it">Выходной</div>`)+`</div></div>`}
+  return h+(boss?`<small>Нажмите на сотрудника, чтобы поставить в график (✅) или снять.</small>`:`<small>✅ в графике · ⏳ ждёт решения начальника</small>`)},
+ async team(){
+  const st=await api("/api/staff");
+  return `<h2>👥 Команда</h2>`+(st.map(e=>`<div class="row sm">${av(e.name)}<div class="g">${esc(e.name)}<small>ID: ${e.telegram_id}</small></div></div>`).join("")||"Пока никого. Сотрудники появятся после /start.")},
+ async req(){
+  const rq=await api("/api/requests"),boss=me.role=="boss";
+  const form=boss?"":`<button class="big" onclick="location.href='days.html'">📅 Отметить дни выхода</button>
+   <div class="card f"><b>Новая заявка</b><select id="rt"><option>Обмен</option><option>Выходной</option><option>На выход</option></select>
+   <input id="rd" type="date"><input id="rc" placeholder="Комментарий"><button class="big" onclick="newReq()">Отправить</button></div>`;
+  return `<h2>📝 Заявки</h2>${form}`+(rq.map(r=>`<div class="row">${av(r.name)}<div class="g">${boss?esc(r.name)+"<br>":""}${esc(r.type)} • ${esc(r.date)}<small>${esc(r.comment)}</small></div>
+   ${boss&&r.status=="pending"?`<button onclick="decide(${r.id},'approved')">✅</button><button onclick="decide(${r.id},'rejected')">❌</button>`:`<span class="st ${r.status}">${ST[r.status]}</span>`}</div>`).join("")||"Заявок нет")},
+ async fin(){
+  const adj=await api("/api/adjustments"),boss=me.role=="boss";let form="";
+  if(boss){const st=await api("/api/staff");
+   form=`<div class="card f"><b>Штраф / бонус</b><select id="ae">${st.map(e=>`<option value="${e.telegram_id}">${esc(e.name)}</option>`).join("")}</select>
+   <select id="at"><option value="fine">Штраф</option><option value="bonus">Бонус</option></select><input id="am" type="number" placeholder="Сумма, ₽"><input id="ac" placeholder="Причина">
+   <button class="big" onclick="newAdj()">＋ Создать</button></div>`}
+  return `<h2>❗ Штрафы</h2>${boss?"":`<div class="card"><b>Итого</b><br><span class="${sum(adj)<0?"neg":"pos"}" style="font-size:28px">${money(sum(adj))}</span></div>`}${form}<h3>История</h3>`+
+  (adj.map(a=>`<div class="row"><div class="g">${boss?esc(a.name)+" • ":""}${esc(a.comment)||(a.type=="fine"?"Штраф":"Бонус")}<small>${esc((a.created_at||"").slice(0,10))}</small></div><b class="${a.type=="fine"?"neg":"pos"}">${a.type=="fine"?"−":"+"}${a.amount} ₽</b></div>`).join("")||"Пусто")},
+ async prof(){
+  return `<h2>👤 Профиль</h2><div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">${me.role=="boss"?"Начальник":"Сотрудник"}</span></div></div>`}
 };
-$("list").onclick = e => {
-  const {k, p} = e.target.dataset;
-  if (!k || !p) return;
-  sel[k] = p;
-  renderList();
-};
-$("prev").onclick = () => { view = new Date(view.getFullYear(), view.getMonth() - 1, 1); renderCal(); };
-$("next").onclick = () => { view = new Date(view.getFullYear(), view.getMonth() + 1, 1); renderCal(); };
-
-$("save").onclick = async () => {
-  const days = Object.keys(sel).filter(k => !locked.has(k)).map(k => ({date: k, platform: sel[k]}));
-  if (days.some(d => !d.platform)) { $("msg").textContent = "⚠️ Выберите площадку для каждого дня"; return; }
-  $("msg").textContent = "Сохраняю...";
-  try {
-    await api("/api/availability", {method: "POST", body: JSON.stringify({days})});
-    $("msg").textContent = "✅ Сохранено!";
-    tg.HapticFeedback && tg.HapticFeedback.notificationOccurred("success");
-  } catch (err) {
-    $("msg").textContent = "❌ " + err.message;
-  }
-};
-
-(async () => {
-  render();
-  $("msg").textContent = "Загружаю...";
-  try {
-    // первый запрос может занять до минуты: бесплатный сервер "просыпается"
-    const rows = await api("/api/availability");
-    rows.forEach(r => { if (r.date >= today) { sel[r.date] = r.platform; if (r.is_assigned) locked.add(r.date); } });
-    $("msg").textContent = "";
-    render();
-  } catch (err) {
-    $("msg").textContent = "❌ " + err.message;
-  }
-})();
-</script>
-</body>
-</html>
+async function go(t){
+ tab=t||tab;
+ q("nav").innerHTML=TABS[me.role].map(x=>`<button class="${x[0]==tab?"on":""}" onclick="go('${x[0]}')"><span>${x[1]}</span>${x[2]}</button>`).join("");
+ try{q("app").innerHTML=await V[tab]()}catch(e){q("app").innerHTML=`<p class="err">❌ ${esc(e.message)}</p>`}
+}
+(async()=>{q("app").textContent="Загрузка… (первый запуск может занять до минуты)";
+ try{me=await api("/api/me");go("home")}catch(e){q("app").innerHTML=`<p class="err">❌ ${esc(e.message)}</p>`}})();
+</script></body></html>
