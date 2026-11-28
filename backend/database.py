@@ -162,3 +162,44 @@ def get_adjustments(employee_id: int):
         rows = db.execute("SELECT * FROM adjustments WHERE employee_id = ? ORDER BY id DESC",
                           (employee_id,)).fetchall()
         return [dict(r) for r in rows]
+
+
+# ---------------- ЗАЯВКИ (Обмен / Выходной / На выход) ----------------
+
+def init_extra():
+    with get_db() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL,
+            type TEXT NOT NULL, date TEXT NOT NULL, comment TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (employee_id) REFERENCES employees (telegram_id))""")
+
+
+def add_request(employee_id, type_, date, comment=""):
+    with get_db() as db:
+        db.execute("INSERT INTO requests (employee_id, type, date, comment) VALUES (?,?,?,?)",
+                   (employee_id, type_, date, comment))
+
+
+def get_requests(employee_id=None):
+    q = "SELECT r.*, e.name FROM requests r JOIN employees e ON e.telegram_id = r.employee_id"
+    p = []
+    if employee_id:
+        q += " WHERE r.employee_id = ?"; p.append(employee_id)
+    with get_db() as db:
+        return [dict(r) for r in db.execute(q + " ORDER BY r.id DESC LIMIT 100", p).fetchall()]
+
+
+def set_request_status(rid, status):
+    with get_db() as db:
+        db.execute("UPDATE requests SET status = ? WHERE id = ?", (status, rid))
+        r = db.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+        return dict(r) if r else None
+
+
+def get_all_adjustments():
+    with get_db() as db:
+        rows = db.execute("""SELECT a.*, e.name FROM adjustments a
+            JOIN employees e ON e.telegram_id = a.employee_id ORDER BY a.id DESC LIMIT 100""").fetchall()
+        return [dict(r) for r in rows]
