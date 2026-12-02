@@ -62,6 +62,7 @@ def current_user(x_init_data: str = Header(default="")):
     name = " ".join(filter(None, [user.get("first_name"), user.get("last_name")])) or str(user["id"])
     role = "boss" if user["id"] == BOSS_ID else "employee"
     db.add_employee(user["id"], name, role)
+    db.set_photo(user["id"], user.get("photo_url"))
     user["name"] = name
     return user
 
