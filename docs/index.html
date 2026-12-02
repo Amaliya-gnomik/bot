@@ -32,11 +32,15 @@ nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#12062e;borde
 nav button{flex:1;border:0;background:none;font-size:11px;padding:6px 0;border-radius:12px}nav button span{display:block;font-size:20px}
 nav .on{background:#5b2bd6}
 form,.f{display:grid;gap:8px}.err{color:#ff4d5e;text-align:center}
+.row .av,.it .av{width:38px;height:38px;font-size:16px}.it .av{width:28px;height:28px;font-size:13px}
+.seg,.chips{display:flex;gap:8px;margin-bottom:10px}.chips{overflow-x:auto}.chips button{white-space:nowrap}.seg button{flex:1}
+.seg .on,.chips .on,.mday.on{background:linear-gradient(90deg,#8a2bff,#c13bff);border:0}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center;margin-bottom:10px}.mday{padding:6px 0;min-height:46px}.mday small{display:block;font-size:10px}
 </style></head><body>
 <div id="app"></div><nav id="nav"></nav>
 <script>
 // !!! Адрес вашего сервера на Render (без слэша в конце) !!!
-const API="https://bot-q7oh.onrender.com";
+const API="https://ВАШ-СЕРВИС.onrender.com";
 const tg=Telegram.WebApp;tg.ready();tg.expand();
 const PL={Ozon:{c:"#1e6bff",n:"Ozon",t:"12:00–21:00",a:"ул. Мира, д. 10"},
  WB:{c:"#a020f0",n:"WB",t:"09:00–18:00",a:"ул. Ленина, д. 15"},
@@ -65,36 +69,57 @@ const newReq=()=>act(()=>api("/api/requests",{type:q("rt").value,date:q("rd").va
 const newAdj=()=>act(()=>api("/api/adjustments",{employee_id:+q("ae").value,type:q("at").value,amount:+q("am").value,comment:q("ac").value}));
 const q=id=>document.getElementById(id);
 
+let mode="week",mo=new Date(new Date().getFullYear(),new Date().getMonth(),1),sel=iso(new Date()),rf="all",sub="";
+const DN=["Пн","Вт","Ср","Чт","Пт","Сб","Вс"];
+const item=(r,d)=>me.role=="boss"
+ ?`<div class="it" onclick="asg(${r.telegram_id},'${d}',${!r.is_assigned})">${av(r.name,r.photo)}${esc(r.name)} ${tag(r.platform)}<i>${r.is_assigned?"✅":"⬜"}</i></div>`
+ :`<div class="it">${PL[r.platform].t} ${tag(r.platform)} ${PL[r.platform].a}<i>${r.is_assigned?"✅":"⏳"}</i></div>`;
+const dayRows=(rows,d)=>rows.filter(r=>r.date==d).map(r=>item(r,d)).join("")||`<div class="it">Выходной</div>`;
+const hint=b=>b?`<small>Нажмите на сотрудника, чтобы поставить в график (✅) или снять.</small>`:`<small>✅ в графике · ⏳ ждёт решения начальника</small>`;
+const RF={employee:[["all","Все"],["pending","На рассмотрении"],["done","Решённые"]],boss:[["all","Все"],["На выход","На выход"],["Обмен","Обмен"],["done","История"]]};
+const pass=r=>rf=="all"||(rf=="pending"&&r.status=="pending")||(rf=="done"&&r.status!="pending")||r.type==rf;
+const INFO={set:"Настройки появятся позже.",ntf:"Уведомления о сменах, заявках и штрафах приходят в этот чат Telegram.",sup:"По вопросам пишите начальнику.",abt:"Бот графика работы, версия 1."};
+const MENU=[["stat","📊","Статистика"],["fin2","💳","Финансы"],["set","⚙️","Настройки"],["ntf","🔔","Уведомления"],["sup","🎧","Поддержка"],["abt","ℹ️","О приложении"]];
 const V={
  async home(){
-  const t=iso(new Date()),rows=await api(`/api/schedule?date_from=${t}&date_to=${iso(add(new Date(),30))}`),adj=await api("/api/adjustments");
+  const t=iso(new Date()),adj=await api("/api/adjustments");
   if(me.role=="boss"){
-   const st=await api("/api/staff"),rq=await api("/api/requests");
-   return `<h2>👑 Кабинет начальника</h2><div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">Начальник</span></div></div>
-   <div class="stats"><div class="card">👥<b>${st.length}</b>Сотрудников</div><div class="card">📅<b>${rows.filter(r=>r.date==t&&r.is_assigned).length}</b>Сегодня</div><div class="card">📝<b>${rq.filter(r=>r.status=="pending").length}</b>Заявок</div></div>
-   <div class="grid">${[["team","👥 Команда"],["sch","📅 График"],["req","📝 Заявки"],["fin","❗ Штрафы"]].map(x=>`<button class="card" onclick="go('${x[0]}')">${x[1]}</button>`).join("")}</div>`}
-  const mine=rows.filter(r=>r.is_assigned),td=mine.find(r=>r.date==t);
-  return `<h2>👤 Личный кабинет</h2><div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">Сотрудник</span></div></div>
-  <div class="stats"><div class="card">📅<b>${mine.length}</b>Ближайших смен</div><div class="card">💰<b>${money(sum(adj))}</b>Баланс</div></div>
+   const st=await api("/api/staff");
+   return `<h2>👑 Кабинет начальника</h2><div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">Начальник</span> 👑</div></div>
+   <div class="stats"><div class="card">👥<b>${st.length}</b>Сотрудников</div><div class="card">📍<b>3</b>Точки</div><div class="card">💰<b>${money(sum(adj))}</b>Штрафы/бонусы</div></div>
+   <div class="grid">${[["team","👥 Команда"],["sch","📅 График"],["req","📝 Заявки"],["fin","❗ Штрафы"],["prof","👤 Профиль"]].map(x=>`<button class="card" onclick="go('${x[0]}')">${x[1]}</button>`).join("")}</div>`}
+  const rows=await api(`/api/schedule?date_from=${iso(add(new Date(),-30))}&date_to=${iso(add(new Date(),30))}`);
+  const mine=rows.filter(r=>r.is_assigned),fut=mine.filter(r=>r.date>=t),td=mine.find(r=>r.date==t);
+  const hrs=mine.filter(r=>r.date<t).length*9,rate=Math.max(1,5-0.2*adj.filter(a=>a.type=="fine").length).toFixed(1);
+  return `<h2>👤 Личный кабинет</h2><div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">Сотрудник</span> 👑</div></div>
+  <div class="stats"><div class="card">👥<b>${fut.length}</b>Моя смена</div><div class="card">🕒<b>${hrs} ч</b>Отработано</div><div class="card">⭐<b>${rate}</b>Рейтинг</div></div>
+  <div class="card" style="text-align:center">💰 Баланс<br><b style="font-size:22px">${money(sum(adj))}</b></div>
   <div class="card"><b>Сегодняшняя смена</b><br>${td?`${PL[td.platform].t} ${tag(td.platform)} ${PL[td.platform].a}<br><span class="st approved">Смена подтверждена ✓</span>`:"Сегодня выходной"}</div>
   <button class="big" onclick="location.href='days.html'">📅 Отметить дни, когда могу выйти</button>`},
  async sch(){
-  const rows=await api(`/api/schedule?date_from=${iso(wk)}&date_to=${iso(add(wk,6))}`),boss=me.role=="boss";
-  let h=`<h2>📅 График</h2><div class="nav2"><button onclick="wk=add(wk,-7);go()">‹</button><b>${fmt(wk)} – ${fmt(add(wk,6))}</b><button onclick="wk=add(wk,7);go()">›</button></div>`;
-  for(let i=0;i<7;i++){const d=iso(add(wk,i)),rs=rows.filter(r=>r.date==d);
-   h+=`<div class="day"><div class="dn">${["Пн","Вт","Ср","Чт","Пт","Сб","Вс"][i]}<small>${fmt(add(wk,i))}</small></div><div class="dr">`+
-   (rs.length?rs.map(r=>boss?`<div class="it" onclick="asg(${r.telegram_id},'${d}',${!r.is_assigned})">${esc(r.name)} ${tag(r.platform)}<i>${r.is_assigned?"✅":"⬜"}</i></div>`
-    :`<div class="it">${PL[r.platform].t} ${tag(r.platform)} ${PL[r.platform].a}<i>${r.is_assigned?"✅":"⏳"}</i></div>`).join(""):`<div class="it">Выходной</div>`)+`</div></div>`}
-  return h+(boss?`<small>Нажмите на сотрудника, чтобы поставить в график (✅) или снять.</small>`:`<small>✅ в графике · ⏳ ждёт решения начальника</small>`)},
+  const boss=me.role=="boss";
+  const seg=`<div class="seg"><button class="${mode=="week"?"on":""}" onclick="mode='week';go()">Неделя</button><button class="${mode=="month"?"on":""}" onclick="mode='month';go()">Месяц</button></div>`;
+  if(mode=="week"){
+   const rows=await api(`/api/schedule?date_from=${iso(wk)}&date_to=${iso(add(wk,6))}`);
+   let h=`<h2>📅 График</h2>${seg}<div class="nav2"><button onclick="wk=add(wk,-7);go()">‹</button><b>${fmt(wk)} – ${fmt(add(wk,6))}</b><button onclick="wk=add(wk,7);go()">›</button></div>`;
+   for(let i=0;i<7;i++){const d=iso(add(wk,i));h+=`<div class="day"><div class="dn">${DN[i]}<small>${fmt(add(wk,i))}</small></div><div class="dr">${dayRows(rows,d)}</div></div>`}
+   return h+hint(boss)}
+  const y=mo.getFullYear(),m=mo.getMonth(),n=new Date(y,m+1,0).getDate(),off=(new Date(y,m,1).getDay()+6)%7;
+  const rows=await api(`/api/schedule?date_from=${iso(mo)}&date_to=${iso(new Date(y,m,n))}`);
+  let h=`<h2>📅 График</h2>${seg}<div class="nav2"><button onclick="mo=new Date(${y},${m-1},1);go()">‹</button><b style="text-transform:capitalize">${mo.toLocaleDateString("ru-RU",{month:"long",year:"numeric"})}</b><button onclick="mo=new Date(${y},${m+1},1);go()">›</button></div><div class="cal">`+DN.map(x=>`<small>${x}</small>`).join("")+"<span></span>".repeat(off);
+  for(let d=1;d<=n;d++){const k=y+"-"+pad(m+1)+"-"+pad(d),rs=rows.filter(r=>r.date==k);
+   h+=`<button class="mday ${k==sel?"on":""}" onclick="sel='${k}';go()">${d}<small>${rs.length?(boss?rs.length+" чел.":rs[0].is_assigned?"✅":"⏳"):"·"}</small></button>`}
+  return h+`</div><h3>${sel.slice(8)}.${sel.slice(5,7)}</h3>`+dayRows(rows,sel)+hint(boss)},
  async team(){
   const st=await api("/api/staff");
-  return `<h2>👥 Команда</h2>`+(st.map(e=>`<div class="row sm">${av(e.name)}<div class="g">${esc(e.name)}<small>ID: ${e.telegram_id}</small></div></div>`).join("")||"Пока никого. Сотрудники появятся после /start.")},
+  return `<h2>👥 Команда</h2>`+(st.map(e=>`<div class="row">${av(e.name,e.photo)}<div class="g">${esc(e.name)}<small>ID: ${e.telegram_id}</small></div></div>`).join("")||"Пока никого. Сотрудники появятся после /start.")},
  async req(){
-  const rq=await api("/api/requests"),boss=me.role=="boss";
+  const rq=(await api("/api/requests")).filter(pass),boss=me.role=="boss";
+  const chips=`<div class="chips">${RF[me.role].map(x=>`<button class="${rf==x[0]?"on":""}" onclick="rf='${x[0]}';go()">${x[1]}</button>`).join("")}</div>`;
   const form=boss?"":`<button class="big" onclick="location.href='days.html'">📅 Отметить дни выхода</button>
    <div class="card f"><b>Новая заявка</b><select id="rt"><option>Обмен</option><option>Выходной</option><option>На выход</option></select>
    <input id="rd" type="date"><input id="rc" placeholder="Комментарий"><button class="big" onclick="newReq()">Отправить</button></div>`;
-  return `<h2>📝 Заявки</h2>${form}`+(rq.map(r=>`<div class="row">${av(r.name)}<div class="g">${boss?esc(r.name)+"<br>":""}${esc(r.type)} • ${esc(r.date)}<small>${esc(r.comment)}</small></div>
+  return `<h2>📝 Заявки</h2>${form}${chips}`+(rq.map(r=>`<div class="row">${av(r.name,r.photo)}<div class="g">${boss?esc(r.name)+"<br>":""}${esc(r.type)} • ${esc(r.date)}<small>${esc(r.comment)}</small></div>
    ${boss&&r.status=="pending"?`<button onclick="decide(${r.id},'approved')">✅</button><button onclick="decide(${r.id},'rejected')">❌</button>`:`<span class="st ${r.status}">${ST[r.status]}</span>`}</div>`).join("")||"Заявок нет")},
  async fin(){
   const adj=await api("/api/adjustments"),boss=me.role=="boss";let form="";
@@ -102,13 +127,21 @@ const V={
    form=`<div class="card f"><b>Штраф / бонус</b><select id="ae">${st.map(e=>`<option value="${e.telegram_id}">${esc(e.name)}</option>`).join("")}</select>
    <select id="at"><option value="fine">Штраф</option><option value="bonus">Бонус</option></select><input id="am" type="number" placeholder="Сумма, ₽"><input id="ac" placeholder="Причина">
    <button class="big" onclick="newAdj()">＋ Создать</button></div>`}
-  return `<h2>❗ Штрафы</h2>${boss?"":`<div class="card"><b>Итого</b><br><span class="${sum(adj)<0?"neg":"pos"}" style="font-size:28px">${money(sum(adj))}</span></div>`}${form}<h3>История</h3>`+
-  (adj.map(a=>`<div class="row"><div class="g">${boss?esc(a.name)+" • ":""}${esc(a.comment)||(a.type=="fine"?"Штраф":"Бонус")}<small>${esc((a.created_at||"").slice(0,10))}</small></div><b class="${a.type=="fine"?"neg":"pos"}">${a.type=="fine"?"−":"+"}${a.amount} ₽</b></div>`).join("")||"Пусто")},
+  return `<h2>❗ Штрафы</h2>${boss?"":`<div class="card"><b>Общая сумма</b><br><span class="${sum(adj)<0?"neg":"pos"}" style="font-size:28px">${money(sum(adj))}</span></div>`}${form}<h3>История</h3>`+
+  (adj.map(a=>`<div class="row"><span style="font-size:22px">${a.type=="fine"?"❗":"🏆"}</span><div class="g">${boss?esc(a.name)+" • ":""}${esc(a.comment)||(a.type=="fine"?"Штраф":"Бонус")}<small>${esc((a.created_at||"").slice(0,10))}</small></div><b class="${a.type=="fine"?"neg":"pos"}">${a.type=="fine"?"−":"+"}${a.amount} ₽</b></div>`).join("")||"Пусто")},
  async prof(){
-  return `<h2>👤 Профиль</h2><div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">${me.role=="boss"?"Начальник":"Сотрудник"}</span></div></div>`}
+  const who=`<div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">${me.role=="boss"?"Начальник":"Сотрудник"}</span> 👑</div></div>`;
+  if(sub){let body=INFO[sub]||"";
+   if(sub=="stat"||sub=="fin2"){const adj=await api("/api/adjustments"),rows=await api(`/api/schedule?date_from=${iso(add(new Date(),-30))}&date_to=${iso(new Date())}`);
+    const done=rows.filter(r=>r.is_assigned).length,fs=adj.filter(a=>a.type=="fine"),f=fs.reduce((x,a)=>x+a.amount,0),b=adj.filter(a=>a.type=="bonus").reduce((x,a)=>x+a.amount,0);
+    body=sub=="stat"?`Смен за 30 дней: <b>${done}</b><br>Часов: <b>${done*9}</b><br>Штрафов: <b>${fs.length}</b>`:`Бонусы: <b class="pos">+${b} ₽</b><br>Штрафы: <b class="neg">−${f} ₽</b><br>Итого: <b>${money(b-f)}</b>`}
+   return `<h2><span onclick="sub='';go()" style="cursor:pointer">‹</span> ${MENU.find(x=>x[0]==sub)[2]}</h2><div class="card">${body}</div>`}
+  return `<h2>👤 Профиль</h2>${who}`+(me.role=="boss"?`<div class="row" onclick="go('team')"><div class="g">👥 Моя команда</div>›</div>`:"")
+   +MENU.map(x=>`<div class="row" onclick="sub='${x[0]}';go()"><div class="g">${x[1]} ${x[2]}</div>›</div>`).join("")
+   +`<div class="row" style="border-color:#ffd800"><div class="g">👑 Премиум-доступ<small>Активен до 31.12.2026</small></div>›</div>`}
 };
 async function go(t){
- tab=t||tab;
+ if(t)sub="";tab=t||tab;
  q("nav").innerHTML=TABS[me.role].map(x=>`<button class="${x[0]==tab?"on":""}" onclick="go('${x[0]}')"><span>${x[1]}</span>${x[2]}</button>`).join("");
  try{q("app").innerHTML=await V[tab]()}catch(e){q("app").innerHTML=`<p class="err">❌ ${esc(e.message)}</p>`}
 }
