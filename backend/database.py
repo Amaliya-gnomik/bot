@@ -124,7 +124,7 @@ def replace_availability(employee_id: int, days: list, from_date: str):
 def get_availability(date_from: str = None, date_to: str = None, employee_id: int = None):
     """Доступность (с именами). Все параметры необязательны."""
     query = """
-        SELECT a.date, a.platform, a.is_assigned, e.telegram_id, e.name
+        SELECT a.date, a.platform, a.is_assigned, e.telegram_id, e.name, e.photo
         FROM availability a JOIN employees e ON e.telegram_id = a.employee_id
         WHERE 1 = 1
     """
@@ -168,6 +168,10 @@ def get_adjustments(employee_id: int):
 
 def init_extra():
     with get_db() as db:
+        try:
+            db.execute("ALTER TABLE employees ADD COLUMN photo TEXT")
+        except sqlite3.OperationalError:
+            pass  # колонка уже есть
         db.execute("""CREATE TABLE IF NOT EXISTS requests (
             id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL,
             type TEXT NOT NULL, date TEXT NOT NULL, comment TEXT,
@@ -183,7 +187,7 @@ def add_request(employee_id, type_, date, comment=""):
 
 
 def get_requests(employee_id=None):
-    q = "SELECT r.*, e.name FROM requests r JOIN employees e ON e.telegram_id = r.employee_id"
+    q = "SELECT r.*, e.name, e.photo FROM requests r JOIN employees e ON e.telegram_id = r.employee_id"
     p = []
     if employee_id:
         q += " WHERE r.employee_id = ?"; p.append(employee_id)
@@ -200,6 +204,13 @@ def set_request_status(rid, status):
 
 def get_all_adjustments():
     with get_db() as db:
-        rows = db.execute("""SELECT a.*, e.name FROM adjustments a
+        rows = db.execute("""SELECT a.*, e.name, e.photo FROM adjustments a
             JOIN employees e ON e.telegram_id = a.employee_id ORDER BY a.id DESC LIMIT 100""").fetchall()
         return [dict(r) for r in rows]
+
+
+def set_photo(telegram_id, url):
+    """Запоминает аватарку сотрудника из Telegram."""
+    if url:
+        with get_db() as db:
+            db.execute("UPDATE employees SET photo = ? WHERE telegram_id = ?", (url, telegram_id))
