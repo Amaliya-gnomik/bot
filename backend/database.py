@@ -167,6 +167,7 @@ def get_adjustments(employee_id: int):
 # ---------------- ЗАЯВКИ (Обмен / Выходной / На выход) ----------------
 
 def init_extra():
+    init_db()
     with get_db() as db:
         try:
             db.execute("ALTER TABLE employees ADD COLUMN photo TEXT")
