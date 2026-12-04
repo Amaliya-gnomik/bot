@@ -22,7 +22,7 @@ WEBAPP_URL = os.environ["WEBAPP_URL"]     # адрес Mini App на GitHub Page
 bot = Bot(BOT_TOKEN)
 dp = Dispatcher()
 
-PLATFORM_RU = {"Ozon": "Ozon", "WB": "WB", "Yandex": "Яндекс"}
+PLATFORM_RU = {"Ozon": "Ozon", "WB": "WB", "Yandex": "Яндекс", "OzonYandex": "Ozon+Яндекс"}
 
 
 def is_boss(user_id: int) -> bool:
