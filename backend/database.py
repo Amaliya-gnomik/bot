@@ -7,19 +7,17 @@ from contextlib import contextmanager
 DB_PATH = os.getenv("DB_PATH", "schedule.db")
 
 ROLES = ("boss", "employee")
-PLATFORMS = ("Ozon", "WB", "Yandex")
+PLATFORMS = ("Ozon", "WB", "Yandex", "OzonYandex")   # OzonYandex = два ПВЗ в одном комплексе (одна кнопка)
 ADJUSTMENT_TYPES = ("fine", "bonus")
 
 # Пункты выдачи (ПВЗ): (площадка, адрес). Адреса кроме Логинова 1к2 - пока примерные, поменяйте на свои.
+# OzonYandex - это Ozon и Яндекс вместе в одном комплексе: одна кнопка, одна смена.
 POINTS = [
-    ("Ozon", "Логинова 1к2"),
-    ("Yandex", "Логинова 1к2"),
+    ("OzonYandex", "Логинова 1к2"),
     ("Ozon", "ул. Мира, д. 10"),
     ("WB", "ул. Ленина, д. 15"),
     ("Yandex", "ул. Садовая, д. 8"),
 ]
-# Если в один день выбраны Ozon И Yandex по этому адресу - это один комплекс: смена считается один раз.
-COMBO_ADDRESS = "Логинова 1к2"
 
 
 @contextmanager
@@ -49,15 +47,15 @@ def init_db():
                             CHECK (role IN ('boss', 'employee')),
                 created_at  TEXT DEFAULT CURRENT_TIMESTAMP
             )""")
-        cols = [r[1] for r in db.execute("PRAGMA table_info(availability)")]
-        if cols and "review" not in cols:
+        old = db.execute("SELECT sql FROM sqlite_master WHERE name = 'availability'").fetchone()
+        if old and "OzonYandex" not in old["sql"]:
             db.execute("DROP TABLE availability")   # старая версия таблицы (были только тестовые данные)
         db.execute("""
             CREATE TABLE IF NOT EXISTS availability (
                 id          INTEGER PRIMARY KEY AUTOINCREMENT,
                 employee_id INTEGER NOT NULL,
                 date        TEXT NOT NULL,
-                platform    TEXT NOT NULL CHECK (platform IN ('Ozon', 'WB', 'Yandex')),
+                platform    TEXT NOT NULL CHECK (platform IN ('Ozon', 'WB', 'Yandex', 'OzonYandex')),
                 address     TEXT NOT NULL DEFAULT '',
                 start_h     INTEGER NOT NULL DEFAULT 9,
                 end_h       INTEGER NOT NULL DEFAULT 21,
@@ -151,7 +149,7 @@ def set_assigned(employee_id, date, assigned=True, platform=None):
 
 def get_shifts(employee_id, approved_only=False):
     """Смены, на которые сотрудника поставили в график (approved_only - только одобренные начальником)."""
-    q = ("SELECT date, platform, address, start_h, end_h, review FROM availability "
+    q = ("SELECT date, platform, address, start_h, end_h, review, checkin, checkout FROM availability "
          "WHERE employee_id = ? AND is_assigned = 1")
     if approved_only:
         q += " AND review = 'approved'"
