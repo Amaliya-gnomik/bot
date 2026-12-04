@@ -44,7 +44,7 @@ form,.f{display:grid;gap:8px}.err{color:#ff4d5e;text-align:center}
 // !!! Адрес вашего сервера на Render (без слэша в конце) !!!
 const API="https://bot-q7oh.onrender.com";
 const tg=Telegram.WebApp;tg.ready();tg.expand();
-const PL={Ozon:{c:"#1e6bff",n:"Ozon",t:"12:00–21:00",a:"ул. Мира, д. 10"},
+const PL={OzonYandex:{c:"linear-gradient(90deg,#1e6bff,#d9a900)",n:"Ozon+Яндекс"},Ozon:{c:"#1e6bff",n:"Ozon",t:"12:00–21:00",a:"ул. Мира, д. 10"},
  WB:{c:"#a020f0",n:"WB",t:"09:00–18:00",a:"ул. Ленина, д. 15"},
  Yandex:{c:"#ffd800",k:"#000",n:"ЯМ",t:"09:00–18:00",a:"ул. Садовая, д. 8"}};
 const TABS={employee:[["home","🏠","Главная"],["sch","📅","График"],["req","📝","Заявки"],["fin","❗","Штрафы"],["prof","👤","Профиль"]],
@@ -93,7 +93,7 @@ const panel=()=>`<div class="card f"><b>Отметить выход. Выбра�
  <div class="chips" style="flex-wrap:wrap">${me.points.map((p,i)=>`<button class="${pp.has(i)?"on":""}" onclick="togP(${i},this)">${PL[p.platform].n} · ${esc(p.address)}</button>`).join("")}</div>
  <div class="row2"><select onchange="hs=+this.value">${hopt(0,23,hs)}</select><select onchange="he=+this.value">${hopt(1,24,he)}</select></div>
  <button class="big" id="sv" onclick="saveDays()" ${picked.size?"":"disabled"}>Сохранить для выбранных дней</button>
- <small>Без выбранных ПВЗ — снять отметки. Ozon + Яндекс на Логинова 1к2 вместе — это одна смена (12 ч = 3000 ₽).</small></div>`;
+ <small>Без выбранных ПВЗ — снять отметки. «Ozon+Яндекс» на Логинова 1к2 — один пункт (два ПВЗ в одном комплексе).</small></div>`;
 const sti=r=>r.review=="approved"?"💰":r.review=="pending"?"🕓":r.review=="rejected"?"🚫":(r.is_assigned?"✅":"⏳");
 const item=(r,d)=>me.role=="boss"
  ?`<div class="it" onclick="asg(${r.telegram_id},'${d}','${r.platform}',${!r.is_assigned})">${av(r.name,r.photo)}${esc(r.name)} ${tag(r.platform)} ${hrs(r)} <small>${esc(r.address)}</small><i>${sti(r)}</i></div>`
@@ -117,16 +117,20 @@ async function profView(id){
  return `<div class="card who">${av(p.name,p.photo)}<div><b>${esc(p.name)}</b><br>ID: ${p.id}</div></div>
  <div class="stats"><div class="card">💰<b>${p.earned.toLocaleString("ru-RU")} ₽</b>Заработано</div><div class="card">🕒<b>${p.hours} ч</b>Отработано</div></div>
  <div class="card">${p.pending?`🕓 На проверке: <b>${p.pending}</b> смен<br>`:""}Бонусы <b class="pos">+${p.bonus} ₽</b> · Штрафы <b class="neg">−${p.fine} ₽</b><br>К выплате: <b>${money(p.earned+p.bonus-p.fine)}</b></div>
- <small>Считаются только смены, одобренные начальником. Смена 12 ч = 3000 ₽ за ПВЗ (250 ₽/час).</small>
+ <small>Оплата: 250 ₽ за каждый полный час по факту (от «Пришёл» до «Ушёл»). Меньше часа не засчитывается. Считаются только смены, одобренные начальником.</small>
  <h3>Выходы</h3><div class="nav2"><button onclick="pm=new Date(${y},${m-1},1);go()">‹</button><b style="text-transform:capitalize">${pm.toLocaleDateString("ru-RU",{month:"long",year:"numeric"})}</b><button onclick="pm=new Date(${y},${m+1},1);go()">›</button></div><div class="cal">${c}</div>`}
+const wh=r=>Math.max(0,Math.floor((new Date(r.checkout)-new Date(r.checkin))/3600000));
+const todayBlock=td=>{const g={};td.forEach(r=>(g[r.platform+"|"+r.address]=g[r.platform+"|"+r.address]||[]).push(r));
+ return `<h3>Сегодня на пунктах</h3>`+(Object.keys(g).map(k=>{const[p,a]=k.split("|");
+  return `<div class="card"><b>${tag(p)} ${esc(a)}</b>`+g[k].map(r=>`<div class="it" style="margin-top:6px">${av(r.name,r.photo)}${esc(r.name)} <small>${hrs(r)}</small><i>${r.checkout?"✅ ушёл "+tm(r.checkout):r.checkin?"🟢 пришёл "+tm(r.checkin):"⚪ не пришёл"}</i></div>`).join("")+`</div>`}).join("")||`<div class="card">Сегодня никто не поставлен в график</div>`)};
 const V={
  async home(){
   const t=iso(new Date());
   if(me.role=="boss"){
-   const st=await api("/api/staff"),rv=await api("/api/reviews");
+   const st=await api("/api/staff"),rv=await api("/api/reviews"),td=(await api(`/api/schedule?date_from=${t}&date_to=${t}`)).filter(r=>r.is_assigned);
    return `<h2>👑 Кабинет начальника</h2><div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">Начальник</span> 👑</div></div>
    <div class="stats"><div class="card">👥<b>${st.length}</b>Сотрудников</div><div class="card">📍<b>3</b>Точки</div><div class="card">🕓<b>${rv.length}</b>К проверке</div></div>
-   ${rv.length?`<h3>Смены на проверке</h3>`+rv.map(r=>`<div class="row" style="flex-wrap:wrap">${av(r.name,r.photo)}<div class="g">${esc(r.name)}<br>${r.date.slice(8)}.${r.date.slice(5,7)} · ${PL[r.platform].n} · ${esc(r.address)}<small>${hrs(r)} · пришёл ${tm(r.checkin)}, ушёл ${tm(r.checkout)}</small></div><div class="row2"><button onclick="review(${r.id},true)">✅ Одобрить</button><button onclick="review(${r.id},false)">❌ Отклонить</button></div></div>`).join(""):""}
+   ${todayBlock(td)}${rv.length?`<h3>Смены на проверке</h3>`+rv.map(r=>`<div class="row" style="flex-wrap:wrap">${av(r.name,r.photo)}<div class="g">${esc(r.name)}<br>${r.date.slice(8)}.${r.date.slice(5,7)} · ${PL[r.platform].n} · ${esc(r.address)}<small>${hrs(r)} · пришёл ${tm(r.checkin)}, ушёл ${tm(r.checkout)}<br>Отработано: <b>${wh(r)} ч</b> → к оплате ${wh(r)*250} ₽</small></div><div class="row2"><button onclick="review(${r.id},true)">✅ Одобрить</button><button onclick="review(${r.id},false)">❌ Отклонить</button></div></div>`).join(""):""}
    <div class="grid">${[["team","👥 Команда"],["sch","📅 График"],["req","📝 Заявки"],["fin","❗ Штрафы"],["prof","👤 Профиль"]].map(x=>`<button class="card" onclick="go('${x[0]}')">${x[1]}</button>`).join("")}</div>`}
   const p=await api("/api/profile"),rows=(await api(`/api/schedule?date_from=${t}&date_to=${iso(add(new Date(),30))}`)).filter(r=>r.is_assigned),td=rows.filter(r=>r.date==t);
   const sc=r=>`<div class="it">${hrs(r)} ${tag(r.platform)} ${esc(r.address)}</div>`+(!r.checkin?`<button class="big" onclick="cin(${r.id})">▶️ Пришёл на смену</button>`
