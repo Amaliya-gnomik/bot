@@ -148,12 +148,17 @@ MSK = datetime.timezone(datetime.timedelta(hours=3))   # время для от�
 
 
 def worked_hours(s):
-    """Целые часы между "пришёл" и "ушёл". Меньше часа - 0 (не засчитывается)."""
+    """Целые часы работы, считаются только внутри смены: пришёл раньше начала - считаем с начала,
+    ушёл позже конца - до конца. Меньше часа - 0 (не засчитывается)."""
     try:
         a = datetime.datetime.fromisoformat(s["checkin"])
         b = datetime.datetime.fromisoformat(s["checkout"])
+        day = datetime.datetime.fromisoformat(s["date"]).replace(tzinfo=MSK)
     except (TypeError, ValueError):
         return 0
+    start = day + datetime.timedelta(hours=s["start_h"])
+    end = day + datetime.timedelta(hours=s["end_h"])
+    a, b = max(a, start), min(b, end)
     return max(0, int((b - a).total_seconds() // 3600))
 
 
