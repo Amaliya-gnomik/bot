@@ -93,7 +93,8 @@ async def tell(uid, text):
 @app.get("/api/me")
 async def me(user=Depends(current_user)):
     return {"id": user["id"], "name": user["name"], "photo": user.get("photo_url"),
-            "role": "boss" if user["id"] == BOSS_ID else "employee"}
+            "role": "boss" if user["id"] == BOSS_ID else "employee",
+            "points": [{"platform": p, "address": a} for p, a in db.POINTS]}
 
 
 @app.get("/api/schedule")
@@ -143,11 +144,33 @@ async def new_adjustment(r: AdjReq, user=Depends(boss_only)):
 
 
 PAY_PER_HOUR = 250   # 3000 руб за смену 09:00-21:00 (12 часов) = 250 руб/час
+MSK = datetime.timezone(datetime.timedelta(hours=3))   # время для отметок "пришёл/ушёл" - московское
+
+
+def pay_stats(shifts):
+    """Часы и деньги по одобренным сменам. Ozon + Yandex на Логинова 1к2 в один день = одна смена."""
+    by_day = {}
+    for s in shifts:
+        by_day.setdefault(s["date"], []).append(s)
+    hours = 0
+    for rows in by_day.values():
+        h = sum(r["end_h"] - r["start_h"] for r in rows)
+        combo = {r["platform"]: r["end_h"] - r["start_h"] for r in rows
+                 if r["address"] == db.COMBO_ADDRESS and r["platform"] in ("Ozon", "Yandex")}
+        if len(combo) == 2:
+            h -= min(combo.values())
+        hours += h
+    return hours, hours * PAY_PER_HOUR
+
+
+class Pt(BaseModel):
+    platform: str
+    address: str
 
 
 class DaysReq(BaseModel):
     dates: list[str]
-    platforms: list[str]
+    points: list[Pt]
     start_h: int = 9
     end_h: int = 21
 
@@ -157,8 +180,8 @@ async def days_save(r: DaysReq, user=Depends(current_user)):
     yesterday = datetime.date.today() - datetime.timedelta(days=1)
     if not r.dates or len(r.dates) > 62 or not (0 <= r.start_h < r.end_h <= 24):
         raise HTTPException(400, "Проверьте дни и часы")
-    if any(p not in db.PLATFORMS for p in r.platforms):
-        raise HTTPException(400, "Неверная площадка")
+    if any((p.platform, p.address) not in db.POINTS for p in r.points):
+        raise HTTPException(400, "Неверный пункт выдачи")
     dates = []
     for d in r.dates:
         try:
@@ -168,8 +191,8 @@ async def days_save(r: DaysReq, user=Depends(current_user)):
         if day < yesterday:
             raise HTTPException(400, "Нельзя выбрать прошедший день")
         dates.append(day.isoformat())
-    db.save_days(user["id"], dates, r.platforms, r.start_h, r.end_h)
-    if user["id"] != BOSS_ID and r.platforms:
+    db.save_days(user["id"], dates, [p.model_dump() for p in r.points], r.start_h, r.end_h)
+    if user["id"] != BOSS_ID and r.points:
         await notify_boss(f"📅 {user['name']} отметил(а) выходы: {len(dates)} дн.")
     return {"ok": True}
 
@@ -182,15 +205,90 @@ async def profile(emp_id: int = 0, user=Depends(current_user)):
     e = db.get_employee(emp_id)
     if not e:
         raise HTTPException(404, "Сотрудник не найден")
-    shifts = db.get_shifts(emp_id)
-    today = datetime.date.today().isoformat()
-    hours = sum(s["end_h"] - s["start_h"] for s in shifts if s["date"] <= today)
+    shifts = db.get_shifts(emp_id)                       # для календаря: все смены в графике
+    hours, earned = pay_stats([s for s in shifts if s["review"] == "approved"])   # деньги - только одобренные
     adj = db.get_adjustments(emp_id)
     return {"id": emp_id, "name": e["name"], "photo": e.get("photo"), "shifts": shifts,
-            "hours": hours, "earned": hours * PAY_PER_HOUR,
+            "hours": hours, "earned": earned,
+            "pending": sum(1 for s in shifts if s["review"] == "pending"),
             "bonus": sum(a["amount"] for a in adj if a["type"] == "bonus"),
             "fine": sum(a["amount"] for a in adj if a["type"] == "fine"),
             "fine_count": sum(1 for a in adj if a["type"] == "fine")}
+
+
+# ---------- Смена: пришёл / ушёл / проверка ----------
+class RowId(BaseModel):
+    id: int
+
+
+class Review(BaseModel):
+    id: int
+    ok: bool
+
+
+def my_shift(rid, user):
+    row = db.get_row(rid)
+    if not row or row["employee_id"] != user["id"] or not row["is_assigned"]:
+        raise HTTPException(400, "Смена не найдена")
+    return row
+
+
+@app.post("/api/checkin")
+async def checkin(r: RowId, user=Depends(current_user)):
+    row = my_shift(r.id, user)
+    if row["date"] != datetime.datetime.now(MSK).date().isoformat():
+        raise HTTPException(400, "Отметиться можно только в день смены")
+    if row["checkin"]:
+        raise HTTPException(400, "Вы уже отметились")
+    db.set_checkin(r.id, datetime.datetime.now(datetime.timezone.utc).isoformat())
+    return {"ok": True}
+
+
+@app.post("/api/checkout")
+async def checkout(r: RowId, user=Depends(current_user)):
+    row = my_shift(r.id, user)
+    if not row["checkin"] or row["checkout"]:
+        raise HTTPException(400, "Сначала отметьте приход")
+    db.set_checkout(r.id, datetime.datetime.now(datetime.timezone.utc).isoformat())
+    await notify_boss(f"🕓 {user['name']} закончил(а) смену {row['date']} ({row['platform']}). Проверьте в кабинете.")
+    return {"ok": True}
+
+
+@app.get("/api/reviews")
+async def reviews(user=Depends(boss_only)):
+    return db.get_reviews()
+
+
+@app.post("/api/review")
+async def review(r: Review, user=Depends(boss_only)):
+    row = db.get_row(r.id)
+    if not row or row["review"] != "pending":
+        raise HTTPException(400, "Смена не на проверке")
+    db.set_review(r.id, "approved" if r.ok else "rejected")
+    await tell(row["employee_id"], f"Смена {row['date']} ({row['platform']}): " + ("✅ одобрена, оплата учтена." if r.ok else "❌ отклонена."))
+    return {"ok": True}
+
+
+# ---------- Реквизиты (видны только самому сотруднику и начальнику) ----------
+class Req(BaseModel):
+    inn: str = ""
+    snils: str = ""
+    passport: str = ""
+    card: str = ""
+
+
+@app.get("/api/requisites")
+async def requisites_get(emp_id: int = 0, user=Depends(current_user)):
+    emp_id = emp_id or user["id"]
+    if emp_id != user["id"] and user["id"] != BOSS_ID:
+        raise HTTPException(403, "Нет доступа")
+    return db.get_requisites(emp_id)
+
+
+@app.post("/api/requisites")
+async def requisites_save(r: Req, user=Depends(current_user)):
+    db.save_requisites(user["id"], r.inn.strip()[:50], r.snils.strip()[:50], r.passport.strip()[:200], r.card.strip()[:200])
+    return {"ok": True}
 
 
 # ---------- Заявки на обмен ----------
