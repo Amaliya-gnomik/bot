@@ -67,47 +67,9 @@ def current_user(x_init_data: str = Header(default="")):
     return user
 
 
-class Day(BaseModel):
-    date: str
-    platform: str
-
-
-class SaveRequest(BaseModel):
-    days: list[Day]
-
-
 @app.get("/health")
 async def health():
     return {"ok": True}
-
-
-@app.get("/api/availability")
-async def my_availability(user=Depends(current_user)):
-    yesterday = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
-    rows = db.get_availability(date_from=yesterday, employee_id=user["id"])
-    return [{"date": r["date"], "platform": r["platform"], "is_assigned": bool(r["is_assigned"])} for r in rows]
-
-
-@app.post("/api/availability")
-async def save_availability(req: SaveRequest, user=Depends(current_user)):
-    yesterday = datetime.date.today() - datetime.timedelta(days=1)
-    if len(req.days) > 62:
-        raise HTTPException(400, "Слишком много дней")
-    clean = []
-    for d in req.days:
-        try:
-            day = datetime.date.fromisoformat(d.date)
-        except ValueError:
-            raise HTTPException(400, "Неверная дата")
-        if day < yesterday:
-            raise HTTPException(400, "Нельзя выбрать прошедший день")
-        if d.platform not in db.PLATFORMS:
-            raise HTTPException(400, "Неверная площадка")
-        clean.append({"date": day.isoformat(), "platform": d.platform})
-    db.replace_availability(user["id"], clean, yesterday.isoformat())
-    if user["id"] != BOSS_ID:
-        await notify_boss(f"📅 {user['name']} обновил(а) доступность: {len(clean)} дн.")
-    return {"saved": len(clean)}
 
 
 # ================= API для кабинетов (сотрудник / начальник) =================
@@ -142,13 +104,14 @@ async def schedule(date_from: str, date_to: str, user=Depends(current_user)):
 class AssignReq(BaseModel):
     employee_id: int
     date: str
+    platform: str
     assigned: bool
 
 
 @app.post("/api/assign")
 async def assign(r: AssignReq, user=Depends(boss_only)):
-    db.set_assigned(r.employee_id, r.date, r.assigned)
-    await tell(r.employee_id, ("✅ Вас поставили в график: " if r.assigned else "❌ Смена снята: ") + r.date)
+    db.set_assigned(r.employee_id, r.date, r.assigned, r.platform)
+    await tell(r.employee_id, ("✅ Вас поставили в график: " if r.assigned else "❌ Смена снята: ") + f"{r.date} ({r.platform})")
     return {"ok": True}
 
 
@@ -179,14 +142,70 @@ async def new_adjustment(r: AdjReq, user=Depends(boss_only)):
     return {"ok": True}
 
 
-class ReqIn(BaseModel):
-    type: str
+PAY_PER_HOUR = 250   # 3000 руб за смену 09:00-21:00 (12 часов) = 250 руб/час
+
+
+class DaysReq(BaseModel):
+    dates: list[str]
+    platforms: list[str]
+    start_h: int = 9
+    end_h: int = 21
+
+
+@app.post("/api/days")
+async def days_save(r: DaysReq, user=Depends(current_user)):
+    yesterday = datetime.date.today() - datetime.timedelta(days=1)
+    if not r.dates or len(r.dates) > 62 or not (0 <= r.start_h < r.end_h <= 24):
+        raise HTTPException(400, "Проверьте дни и часы")
+    if any(p not in db.PLATFORMS for p in r.platforms):
+        raise HTTPException(400, "Неверная площадка")
+    dates = []
+    for d in r.dates:
+        try:
+            day = datetime.date.fromisoformat(d)
+        except ValueError:
+            raise HTTPException(400, "Неверная дата")
+        if day < yesterday:
+            raise HTTPException(400, "Нельзя выбрать прошедший день")
+        dates.append(day.isoformat())
+    db.save_days(user["id"], dates, r.platforms, r.start_h, r.end_h)
+    if user["id"] != BOSS_ID and r.platforms:
+        await notify_boss(f"📅 {user['name']} отметил(а) выходы: {len(dates)} дн.")
+    return {"ok": True}
+
+
+@app.get("/api/profile")
+async def profile(emp_id: int = 0, user=Depends(current_user)):
+    emp_id = emp_id or user["id"]
+    if emp_id != user["id"] and user["id"] != BOSS_ID:
+        raise HTTPException(403, "Нет доступа")
+    e = db.get_employee(emp_id)
+    if not e:
+        raise HTTPException(404, "Сотрудник не найден")
+    shifts = db.get_shifts(emp_id)
+    today = datetime.date.today().isoformat()
+    hours = sum(s["end_h"] - s["start_h"] for s in shifts if s["date"] <= today)
+    adj = db.get_adjustments(emp_id)
+    return {"id": emp_id, "name": e["name"], "photo": e.get("photo"), "shifts": shifts,
+            "hours": hours, "earned": hours * PAY_PER_HOUR,
+            "bonus": sum(a["amount"] for a in adj if a["type"] == "bonus"),
+            "fine": sum(a["amount"] for a in adj if a["type"] == "fine"),
+            "fine_count": sum(1 for a in adj if a["type"] == "fine")}
+
+
+# ---------- Заявки на обмен ----------
+class NewSwap(BaseModel):
     date: str
+    platform: str
     comment: str = ""
 
 
-class ReqStatus(BaseModel):
-    status: str
+class Offer(BaseModel):
+    partner_id: int
+
+
+class Answer(BaseModel):
+    ok: bool
 
 
 @app.get("/api/requests")
@@ -195,24 +214,47 @@ async def requests_list(user=Depends(current_user)):
 
 
 @app.post("/api/requests")
-async def new_request(r: ReqIn, user=Depends(current_user)):
-    if r.type not in REQ_TYPES:
-        raise HTTPException(400, "Неверный тип")
-    try:
-        datetime.date.fromisoformat(r.date)
-    except ValueError:
-        raise HTTPException(400, "Укажите дату")
-    db.add_request(user["id"], r.type, r.date, r.comment[:300])
-    await notify_boss(f"📝 Новая заявка от {user['name']}: {r.type}, {r.date}")
+async def new_request(r: NewSwap, user=Depends(current_user)):
+    mine = [x for x in db.get_availability(r.date, r.date, user["id"])
+            if x["platform"] == r.platform and x["is_assigned"]]
+    if not mine:
+        raise HTTPException(400, "У вас нет такой смены в графике")
+    db.add_request(user["id"], r.date, r.platform, r.comment[:300])
+    await notify_boss(f"🔄 {user['name']} просит обмен смены {r.date} ({r.platform}). Выберите замену в кабинете → Заявки.")
     return {"ok": True}
 
 
-@app.post("/api/requests/{rid}")
-async def decide(rid: int, s: ReqStatus, user=Depends(boss_only)):
-    if s.status not in ("approved", "rejected"):
-        raise HTTPException(400, "Неверный статус")
-    req = db.set_request_status(rid, s.status)
+@app.post("/api/requests/{rid}/offer")
+async def offer(rid: int, o: Offer, user=Depends(boss_only)):
+    req = db.get_request(rid)
+    if not req or req["status"] != "pending" or o.partner_id == req["employee_id"] or not db.get_employee(o.partner_id):
+        raise HTTPException(400, "Нельзя предложить этого сотрудника")
+    db.update_request(rid, "waiting", o.partner_id)
+    await tell(o.partner_id, f"🔄 Вам предлагают взять смену {req['date']} ({req['platform']}). "
+                             "Откройте кабинет → Заявки и подтвердите, сможете ли.")
+    return {"ok": True}
+
+
+@app.post("/api/requests/{rid}/reject")
+async def reject(rid: int, user=Depends(boss_only)):
+    req = db.get_request(rid)
     if req:
-        await tell(req["employee_id"], f"Заявка «{req['type']}» на {req['date']}: " +
-                   ("✅ одобрена" if s.status == "approved" else "❌ отклонена"))
+        db.update_request(rid, "rejected", None)
+        await tell(req["employee_id"], f"❌ Обмен смены {req['date']} отклонён.")
+    return {"ok": True}
+
+
+@app.post("/api/requests/{rid}/answer")
+async def answer(rid: int, a: Answer, user=Depends(current_user)):
+    req = db.get_request(rid)
+    if not req or req["status"] != "waiting" or req["partner_id"] != user["id"]:
+        raise HTTPException(400, "Заявка недоступна")
+    if a.ok:
+        db.do_swap(req["employee_id"], user["id"], req["date"], req["platform"])
+        db.update_request(rid, "approved", user["id"])
+        await tell(req["employee_id"], f"✅ Обмен смены {req['date']} состоялся: вас заменит {user['name']}.")
+        await notify_boss(f"✅ {user['name']} взял(а) смену {req['date']} ({req['platform']}).")
+    else:
+        db.update_request(rid, "pending", None)
+        await notify_boss(f"⚠️ {user['name']} не может взять смену {req['date']}. Выберите другого сотрудника.")
     return {"ok": True}
