@@ -69,7 +69,7 @@ const q=id=>document.getElementById(id);
 
 const ST={pending:"Ждёт начальника",waiting:"Ждёт сотрудника",approved:"Одобрено",rejected:"Отклонено"};
 const REV={pending:"В обработке",approved:"Одобрено ✓",rejected:"Отклонено"};
-let mode="week",mo=new Date(new Date().getFullYear(),new Date().getMonth(),1),pm=new Date(mo),sel=iso(new Date()),rf="all",sub="",vid=0,picked=new Set(),pp=new Set(),hs=9,he=21,RC=[];
+let mode="week",mo=new Date(new Date().getFullYear(),new Date().getMonth(),1),pm=new Date(mo),sel=iso(new Date()),rf="all",sub="",vid=0,vsub=0,picked=new Set(),pp=new Set(),hs=9,he=21,RC=[];
 const DN=["Пн","Вт","Ср","Чт","Пт","Сб","Вс"];
 const hrs=r=>pad(r.start_h)+":00–"+pad(r.end_h)+":00";
 const tm=s=>s?new Date(s).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"}):"";
@@ -107,8 +107,8 @@ const INFO={set:"Настройки появятся позже.",ntf:"Увед�
 const MENU=[["set","⚙️","Настройки"],["ntf","🔔","Уведомления"],["sup","🎧","Поддержка"],["abt","ℹ️","О приложении"]];
 async function reqBlock(id,edit){
  const r=await api("/api/requisites?emp_id="+id),F=[["inn","ИНН"],["snils","СНИЛС"],["passport","Паспорт (серия, номер, кем и когда выдан)"],["card","Карта / банковские реквизиты"]];
- if(!edit)return `<h3>Реквизиты</h3><div class="card">${F.map(f=>`${f[1]}: <b>${esc(r[f[0]])||"—"}</b>`).join("<br>")}</div>`;
- return `<h3>Реквизиты</h3><div class="card f"><small>Видны только вам и начальнику.</small>${F.map(f=>`<input id="q_${f[0]}" placeholder="${f[1]}" value="${esc(r[f[0]])}">`).join("")}<button class="big" onclick="saveReq()">Сохранить реквизиты</button></div>`}
+ if(!edit)return `<div class="card">${F.map(f=>`${f[1]}: <b>${esc(r[f[0]])||"—"}</b>`).join("<br>")}</div>`;
+ return `<div class="card f"><small>Видны только вам и начальнику.</small>${F.map(f=>`<input id="q_${f[0]}" placeholder="${f[1]}" value="${esc(r[f[0]])}">`).join("")}<button class="big" onclick="saveReq()">Сохранить реквизиты</button></div>`}
 async function profView(id){
  const p=await api("/api/profile?emp_id="+id),y=pm.getFullYear(),m=pm.getMonth(),n=new Date(y,m+1,0).getDate(),off=(new Date(y,m,1).getDay()+6)%7;
  let c=DN.map(x=>`<small>${x}</small>`).join("")+"<span></span>".repeat(off);
@@ -117,9 +117,9 @@ async function profView(id){
  return `<div class="card who">${av(p.name,p.photo)}<div><b>${esc(p.name)}</b><br>ID: ${p.id}</div></div>
  <div class="stats"><div class="card">💰<b>${p.earned.toLocaleString("ru-RU")} ₽</b>Заработано</div><div class="card">🕒<b>${p.hours} ч</b>Отработано</div></div>
  <div class="card">${p.pending?`🕓 На проверке: <b>${p.pending}</b> смен<br>`:""}Бонусы <b class="pos">+${p.bonus} ₽</b> · Штрафы <b class="neg">−${p.fine} ₽</b><br>К выплате: <b>${money(p.earned+p.bonus-p.fine)}</b></div>
- <small>Оплата: 250 ₽ за каждый полный час по факту (от «Пришёл» до «Ушёл»). Меньше часа не засчитывается. Считаются только смены, одобренные начальником.</small>
+ <small>Оплата: 250 ₽ за каждый полный час, считается только время внутри смены (пришёл раньше начала — считаем с начала). Меньше часа не засчитывается. Только смены, одобренные начальником.</small>
  <h3>Выходы</h3><div class="nav2"><button onclick="pm=new Date(${y},${m-1},1);go()">‹</button><b style="text-transform:capitalize">${pm.toLocaleDateString("ru-RU",{month:"long",year:"numeric"})}</b><button onclick="pm=new Date(${y},${m+1},1);go()">›</button></div><div class="cal">${c}</div>`}
-const wh=r=>Math.max(0,Math.floor((new Date(r.checkout)-new Date(r.checkin))/3600000));
+const wh=r=>{const s=new Date(`${r.date}T${pad(r.start_h)}:00:00+03:00`).getTime(),e=s+(r.end_h-r.start_h)*3600000;return Math.max(0,Math.floor((Math.min(new Date(r.checkout),e)-Math.max(new Date(r.checkin),s))/3600000))};
 const todayBlock=td=>{const g={};td.forEach(r=>(g[r.platform+"|"+r.address]=g[r.platform+"|"+r.address]||[]).push(r));
  return `<h3>Сегодня на пунктах</h3>`+(Object.keys(g).map(k=>{const[p,a]=k.split("|");
   return `<div class="card"><b>${tag(p)} ${esc(a)}</b>`+g[k].map(r=>`<div class="it" style="margin-top:6px">${av(r.name,r.photo)}${esc(r.name)} <small>${hrs(r)}</small><i>${r.checkout?"✅ ушёл "+tm(r.checkout):r.checkin?"🟢 пришёл "+tm(r.checkin):"⚪ не пришёл"}</i></div>`).join("")+`</div>`}).join("")||`<div class="card">Сегодня никто не поставлен в график</div>`)};
@@ -130,7 +130,7 @@ const V={
    const st=await api("/api/staff"),rv=await api("/api/reviews"),td=(await api(`/api/schedule?date_from=${t}&date_to=${t}`)).filter(r=>r.is_assigned);
    return `<h2>👑 Кабинет начальника</h2><div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">Начальник</span> 👑</div></div>
    <div class="stats"><div class="card">👥<b>${st.length}</b>Сотрудников</div><div class="card">📍<b>3</b>Точки</div><div class="card">🕓<b>${rv.length}</b>К проверке</div></div>
-   ${todayBlock(td)}${rv.length?`<h3>Смены на проверке</h3>`+rv.map(r=>`<div class="row" style="flex-wrap:wrap">${av(r.name,r.photo)}<div class="g">${esc(r.name)}<br>${r.date.slice(8)}.${r.date.slice(5,7)} · ${PL[r.platform].n} · ${esc(r.address)}<small>${hrs(r)} · пришёл ${tm(r.checkin)}, ушёл ${tm(r.checkout)}<br>Отработано: <b>${wh(r)} ч</b> → к оплате ${wh(r)*250} ₽</small></div><div class="row2"><button onclick="review(${r.id},true)">✅ Одобрить</button><button onclick="review(${r.id},false)">❌ Отклонить</button></div></div>`).join(""):""}
+   ${todayBlock(td)}${rv.length?`<h3>Смены на проверке</h3>`+rv.map(r=>`<div class="row" style="flex-wrap:wrap">${av(r.name,r.photo)}<div class="g">${esc(r.name)}<br>${r.date.slice(8)}.${r.date.slice(5,7)} · ${PL[r.platform].n} · ${esc(r.address)}<small>${hrs(r)} · пришёл ${tm(r.checkin)}, ушёл ${tm(r.checkout)}<br>Засчитано (только время в рамках смены): <b>${wh(r)} ч</b> → к оплате ${wh(r)*250} ₽</small></div><div class="row2"><button onclick="review(${r.id},true)">✅ Одобрить</button><button onclick="review(${r.id},false)">❌ Отклонить</button></div></div>`).join(""):""}
    <div class="grid">${[["team","👥 Команда"],["sch","📅 График"],["req","📝 Заявки"],["fin","❗ Штрафы"],["prof","👤 Профиль"]].map(x=>`<button class="card" onclick="go('${x[0]}')">${x[1]}</button>`).join("")}</div>`}
   const p=await api("/api/profile"),rows=(await api(`/api/schedule?date_from=${t}&date_to=${iso(add(new Date(),30))}`)).filter(r=>r.is_assigned),td=rows.filter(r=>r.date==t);
   const sc=r=>`<div class="it">${hrs(r)} ${tag(r.platform)} ${esc(r.address)}</div>`+(!r.checkin?`<button class="big" onclick="cin(${r.id})">▶️ Пришёл на смену</button>`
@@ -157,7 +157,8 @@ const V={
    h+=`<button class="mday ${picked.has(k)?"sel":""} ${boss&&k==sel?"on":""}" data-k="${k}" ${k<iso(new Date())&&!boss?"disabled":""} onclick="${boss?`sel='${k}';go()`:`monthPick('${k}')`}">${d}<small>${rs.length?(boss?rs.length+" чел.":rs.some(r=>r.is_assigned)?"✅":"⏳"):"·"}</small></button>`}
   return h+`</div><h3 id="dt">${sel.slice(8)}.${sel.slice(5,7)}</h3><div id="dd">${dayRows(rows,sel)}</div>`+(boss?"":panel())+hint(boss)},
  async team(){
-  if(vid)return `<h2><span onclick="vid=0;go()" style="cursor:pointer">‹</span> Сотрудник</h2>`+await profView(vid)+await reqBlock(vid,false);
+  if(vid&&vsub)return `<h2><span onclick="vsub=0;go()" style="cursor:pointer">‹</span> Реквизиты</h2>`+await reqBlock(vid,false);
+  if(vid)return `<h2><span onclick="vid=0;go()" style="cursor:pointer">‹</span> Сотрудник</h2>`+await profView(vid)+`<div class="row" onclick="vsub=1;go()"><div class="g">🪪 Реквизиты<small>ИНН, СНИЛС, паспорт, карта</small></div>›</div>`;
   const st=await api("/api/staff");
   return `<h2>👥 Команда</h2>`+(st.map(e=>`<div class="row" onclick="vid=${e.telegram_id};pm=new Date();pm.setDate(1);go()">${av(e.name,e.photo)}<div class="g">${esc(e.name)}<small>ID: ${e.telegram_id} · нажмите: профиль, реквизиты, календарь</small></div>›</div>`).join("")||"Пока никого. Сотрудники появятся после /start.")},
  async req(){
@@ -182,12 +183,13 @@ const V={
   return `<h2>❗ Штрафы</h2>${boss?"":`<div class="card"><b>Общая сумма</b><br><span class="${sum(adj)<0?"neg":"pos"}" style="font-size:28px">${money(sum(adj))}</span></div>`}${form}<h3>История</h3>`+
   (adj.map(a=>`<div class="row"><span style="font-size:22px">${a.type=="fine"?"❗":"🏆"}</span><div class="g">${boss?esc(a.name)+" • ":""}${esc(a.comment)||(a.type=="fine"?"Штраф":"Бонус")}<small>${esc((a.created_at||"").slice(0,10))}</small></div><b class="${a.type=="fine"?"neg":"pos"}">${a.type=="fine"?"−":"+"}${a.amount} ₽</b></div>`).join("")||"Пусто")},
  async prof(){
+  if(sub=="req")return `<h2><span onclick="sub='';go()" style="cursor:pointer">‹</span> Реквизиты</h2>`+await reqBlock(me.id,true);
   if(sub)return `<h2><span onclick="sub='';go()" style="cursor:pointer">‹</span> ${MENU.find(x=>x[0]==sub)[2]}</h2><div class="card">${INFO[sub]}</div>`;
-  const top=me.role=="boss"?`<div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">Начальник</span> 👑</div></div><div class="row" onclick="go('team')"><div class="g">👥 Моя команда<small>профили и реквизиты сотрудников</small></div>›</div>`:await profView(me.id)+await reqBlock(me.id,true);
-  return `<h2>👤 Профиль</h2>${top}<h3> </h3>`+MENU.map(x=>`<div class="row" onclick="sub='${x[0]}';go()"><div class="g">${x[1]} ${x[2]}</div>›</div>`).join("")}
+  const top=me.role=="boss"?`<div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">Начальник</span> 👑</div></div><div class="row" onclick="go('team')"><div class="g">👥 Моя команда<small>профили и реквизиты сотрудников</small></div>›</div>`:await profView(me.id);
+  return `<h2>👤 Профиль</h2>${top}<h3> </h3>`+(me.role=="boss"?"":`<div class="row" onclick="sub='req';go()"><div class="g">🪪 Реквизиты<small>ИНН, СНИЛС, паспорт, карта</small></div>›</div>`)+MENU.map(x=>`<div class="row" onclick="sub='${x[0]}';go()"><div class="g">${x[1]} ${x[2]}</div>›</div>`).join("")}
 };
 async function go(t){
- if(t){sub="";vid=0}tab=t||tab;
+ if(t){sub="";vid=0;vsub=0}tab=t||tab;
  q("nav").innerHTML=TABS[me.role].map(x=>`<button class="${x[0]==tab?"on":""}" onclick="go('${x[0]}')"><span>${x[1]}</span>${x[2]}</button>`).join("");
  try{q("app").innerHTML=await V[tab]()}catch(e){q("app").innerHTML=`<p class="err">❌ ${esc(e.message)}</p>`}
 }
