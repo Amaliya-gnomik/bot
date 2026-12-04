@@ -36,6 +36,7 @@ form,.f{display:grid;gap:8px}.err{color:#ff4d5e;text-align:center}
 .seg,.chips{display:flex;gap:8px;margin-bottom:10px}.chips{overflow-x:auto}.chips button{white-space:nowrap}.seg button{flex:1}
 .seg .on,.chips .on,.mday.on{background:linear-gradient(90deg,#8a2bff,#c13bff);border:0}
 .cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center;margin-bottom:10px}.mday{padding:6px 0;min-height:46px}.mday small{display:block;font-size:10px}
+.row2{display:flex;gap:8px;width:100%}.row2 select,.row2 button{flex:1}.day.sel{background:#3a1a8a;border-color:#c13bff}div.mday{border:1px solid var(--br);border-radius:10px;background:var(--card)}div.mday.on{background:linear-gradient(90deg,#8a2bff,#c13bff)}button:disabled{opacity:.4}
 </style></head><body>
 <div id="app"></div><nav id="nav"></nav>
 <script>
@@ -47,7 +48,6 @@ const PL={Ozon:{c:"#1e6bff",n:"Ozon",t:"12:00–21:00",a:"ул. Мира, д. 10
  Yandex:{c:"#ffd800",k:"#000",n:"ЯМ",t:"09:00–18:00",a:"ул. Садовая, д. 8"}};
 const TABS={employee:[["home","🏠","Главная"],["sch","📅","График"],["req","📝","Заявки"],["fin","❗","Штрафы"],["prof","👤","Профиль"]],
  boss:[["home","🏠","Главная"],["team","👥","Команда"],["sch","📅","График"],["req","📝","Заявки"],["fin","❗","Штрафы"],["prof","👤","Профиль"]]};
-const ST={pending:"Ожидает",approved:"Одобрено",rejected:"Отклонено"};
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const pad=n=>String(n).padStart(2,"0");
 const iso=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
@@ -63,23 +63,47 @@ const av=(n,ph)=>ph?`<img class="av" src="${esc(ph)}">`:`<div class="av">${esc((
 const sum=a=>a.reduce((s,x)=>s+(x.type=="bonus"?x.amount:-x.amount),0);
 const money=n=>(n>0?"+":"")+n.toLocaleString("ru-RU")+" ₽";
 async function act(fn){try{await fn();go()}catch(e){alert("❌ "+e.message)}}
-const asg=(id,d,v)=>act(()=>api("/api/assign",{employee_id:id,date:d,assigned:v}));
-const decide=(id,s)=>act(()=>api("/api/requests/"+id,{status:s}));
-const newReq=()=>act(()=>api("/api/requests",{type:q("rt").value,date:q("rd").value,comment:q("rc").value}));
 const newAdj=()=>act(()=>api("/api/adjustments",{employee_id:+q("ae").value,type:q("at").value,amount:+q("am").value,comment:q("ac").value}));
 const q=id=>document.getElementById(id);
 
-let mode="week",mo=new Date(new Date().getFullYear(),new Date().getMonth(),1),sel=iso(new Date()),rf="all",sub="";
+const ST={pending:"Ждёт начальника",waiting:"Ждёт сотрудника",approved:"Одобрено",rejected:"Отклонено"};
+let mode="week",mo=new Date(new Date().getFullYear(),new Date().getMonth(),1),pm=new Date(mo),sel=iso(new Date()),rf="all",sub="",vid=0,picked=new Set(),pp=new Set(),hs=9,he=21;
 const DN=["Пн","Вт","Ср","Чт","Пт","Сб","Вс"];
+const hrs=r=>pad(r.start_h)+":00–"+pad(r.end_h)+":00";
+const asg=(id,d,p,v)=>act(()=>api("/api/assign",{employee_id:id,date:d,platform:p,assigned:v}));
+const pick=k=>{picked.has(k)?picked.delete(k):picked.add(k);go()};
+const togP=p=>{pp.has(p)?pp.delete(p):pp.add(p);go()};
+const saveDays=()=>act(async()=>{await api("/api/days",{dates:[...picked],platforms:[...pp],start_h:hs,end_h:he});picked.clear()});
+const newSwap=()=>act(()=>{const[d,p]=q("rs").value.split("|");return api("/api/requests",{date:d,platform:p,comment:q("rc").value})});
+const offer=id=>act(()=>api(`/api/requests/${id}/offer`,{partner_id:+q("o"+id).value}));
+const rej=id=>act(()=>api(`/api/requests/${id}/reject`,{}));
+const ans=(id,ok)=>act(()=>api(`/api/requests/${id}/answer`,{ok}));
+const hopt=(a,b,v)=>{let o="";for(let i=a;i<=b;i++)o+=`<option value="${i}" ${i==v?"selected":""}>${pad(i)}:00</option>`;return o};
+const panel=()=>`<div class="card f"><b>Отметить выход: выбрано дней — ${picked.size}</b>
+ <div class="chips">${Object.keys(PL).map(p=>`<button class="${pp.has(p)?"on":""}" onclick="togP('${p}')">${p=="Yandex"?"Яндекс":p}</button>`).join("")}</div>
+ <div class="row2"><select onchange="hs=+this.value">${hopt(0,23,hs)}</select><select onchange="he=+this.value">${hopt(1,24,he)}</select></div>
+ <button class="big" onclick="saveDays()" ${picked.size?"":"disabled"}>Сохранить для выбранных дней</button>
+ <small>Нажимайте на дни, можно выбрать несколько. Можно отметить сразу несколько площадок. Без площадок — снять отметки.</small></div>`;
 const item=(r,d)=>me.role=="boss"
- ?`<div class="it" onclick="asg(${r.telegram_id},'${d}',${!r.is_assigned})">${av(r.name,r.photo)}${esc(r.name)} ${tag(r.platform)}<i>${r.is_assigned?"✅":"⬜"}</i></div>`
- :`<div class="it">${PL[r.platform].t} ${tag(r.platform)} ${PL[r.platform].a}<i>${r.is_assigned?"✅":"⏳"}</i></div>`;
+ ?`<div class="it" onclick="asg(${r.telegram_id},'${d}','${r.platform}',${!r.is_assigned})">${av(r.name,r.photo)}${esc(r.name)} ${tag(r.platform)} ${hrs(r)}<i>${r.is_assigned?"✅":"⬜"}</i></div>`
+ :`<div class="it">${hrs(r)} ${tag(r.platform)} ${PL[r.platform].a}<i>${r.is_assigned?"✅":"⏳"}</i></div>`;
 const dayRows=(rows,d)=>rows.filter(r=>r.date==d).map(r=>item(r,d)).join("")||`<div class="it">Выходной</div>`;
 const hint=b=>b?`<small>Нажмите на сотрудника, чтобы поставить в график (✅) или снять.</small>`:`<small>✅ в графике · ⏳ ждёт решения начальника</small>`;
-const RF={employee:[["all","Все"],["pending","На рассмотрении"],["done","Решённые"]],boss:[["all","Все"],["На выход","На выход"],["Обмен","Обмен"],["done","История"]]};
-const pass=r=>rf=="all"||(rf=="pending"&&r.status=="pending")||(rf=="done"&&r.status!="pending")||r.type==rf;
-const INFO={set:"Настройки появятся позже.",ntf:"Уведомления о сменах, заявках и штрафах приходят в этот чат Telegram.",sup:"По вопросам пишите начальнику.",abt:"Бот графика работы, версия 1."};
-const MENU=[["stat","📊","Статистика"],["fin2","💳","Финансы"],["set","⚙️","Настройки"],["ntf","🔔","Уведомления"],["sup","🎧","Поддержка"],["abt","ℹ️","О приложении"]];
+const RF={employee:[["all","Все"],["pending","Активные"],["done","Завершённые"]],boss:[["all","Все"],["pending","Ждут решения"],["done","История"]]};
+const live=r=>["pending","waiting"].includes(r.status);
+const pass=r=>rf=="all"||(rf=="pending"&&live(r))||(rf=="done"&&!live(r));
+const INFO={set:"Настройки появятся позже.",ntf:"Уведомления о сменах, заявках и штрафах приходят в этот чат Telegram.",sup:"По вопросам пишите начальнику.",abt:"Бот графика работы, версия 2."};
+const MENU=[["set","⚙️","Настройки"],["ntf","🔔","Уведомления"],["sup","🎧","Поддержка"],["abt","ℹ️","О приложении"]];
+async function profView(id){
+ const p=await api("/api/profile?emp_id="+id),y=pm.getFullYear(),m=pm.getMonth(),n=new Date(y,m+1,0).getDate(),off=(new Date(y,m,1).getDay()+6)%7;
+ let c=DN.map(x=>`<small>${x}</small>`).join("")+"<span></span>".repeat(off);
+ for(let d=1;d<=n;d++){const k=y+"-"+pad(m+1)+"-"+pad(d),s=p.shifts.filter(x=>x.date==k);
+  c+=`<div class="mday ${s.length?"on":""}" style="${s.length?"":"opacity:.5"}">${d}<small>${s.map(x=>PL[x.platform].n).join(" ")||"·"}</small></div>`}
+ return `<div class="card who">${av(p.name,p.photo)}<div><b>${esc(p.name)}</b><br>ID: ${p.id}</div></div>
+ <div class="stats"><div class="card">💰<b>${p.earned.toLocaleString("ru-RU")} ₽</b>Заработано</div><div class="card">🕒<b>${p.hours} ч</b>Отработано</div></div>
+ <div class="card">Бонусы <b class="pos">+${p.bonus} ₽</b> · Штрафы <b class="neg">−${p.fine} ₽</b><br>К выплате: <b>${money(p.earned+p.bonus-p.fine)}</b></div>
+ <h3>Выходы</h3><div class="nav2"><button onclick="pm=new Date(${y},${m-1},1);go()">‹</button><b style="text-transform:capitalize">${pm.toLocaleDateString("ru-RU",{month:"long",year:"numeric"})}</b><button onclick="pm=new Date(${y},${m+1},1);go()">›</button></div><div class="cal">${c}</div>
+ <small>Смена 09:00–21:00 = 3000 ₽ за точку (250 ₽/час). Считаются прошедшие смены.</small>`}
 const V={
  async home(){
   const t=iso(new Date()),adj=await api("/api/adjustments");
@@ -88,39 +112,43 @@ const V={
    return `<h2>👑 Кабинет начальника</h2><div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">Начальник</span> 👑</div></div>
    <div class="stats"><div class="card">👥<b>${st.length}</b>Сотрудников</div><div class="card">📍<b>3</b>Точки</div><div class="card">💰<b>${money(sum(adj))}</b>Штрафы/бонусы</div></div>
    <div class="grid">${[["team","👥 Команда"],["sch","📅 График"],["req","📝 Заявки"],["fin","❗ Штрафы"],["prof","👤 Профиль"]].map(x=>`<button class="card" onclick="go('${x[0]}')">${x[1]}</button>`).join("")}</div>`}
-  const rows=await api(`/api/schedule?date_from=${iso(add(new Date(),-30))}&date_to=${iso(add(new Date(),30))}`);
-  const mine=rows.filter(r=>r.is_assigned),fut=mine.filter(r=>r.date>=t),td=mine.find(r=>r.date==t);
-  const hrs=mine.filter(r=>r.date<t).length*9,rate=Math.max(1,5-0.2*adj.filter(a=>a.type=="fine").length).toFixed(1);
+  const p=await api("/api/profile"),rows=(await api(`/api/schedule?date_from=${t}&date_to=${iso(add(new Date(),30))}`)).filter(r=>r.is_assigned),td=rows.filter(r=>r.date==t);
   return `<h2>👤 Личный кабинет</h2><div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">Сотрудник</span> 👑</div></div>
-  <div class="stats"><div class="card">👥<b>${fut.length}</b>Моя смена</div><div class="card">🕒<b>${hrs} ч</b>Отработано</div><div class="card">⭐<b>${rate}</b>Рейтинг</div></div>
-  <div class="card" style="text-align:center">💰 Баланс<br><b style="font-size:22px">${money(sum(adj))}</b></div>
-  <div class="card"><b>Сегодняшняя смена</b><br>${td?`${PL[td.platform].t} ${tag(td.platform)} ${PL[td.platform].a}<br><span class="st approved">Смена подтверждена ✓</span>`:"Сегодня выходной"}</div>
-  <button class="big" onclick="location.href='days.html'">📅 Отметить дни, когда могу выйти</button>`},
+  <div class="stats"><div class="card">👥<b>${rows.length}</b>Моя смена</div><div class="card">🕒<b>${p.hours} ч</b>Отработано</div><div class="card">⭐<b>${Math.max(1,5-0.2*p.fine_count).toFixed(1)}</b>Рейтинг</div></div>
+  <div class="stats"><div class="card">💰<b>${p.earned.toLocaleString("ru-RU")} ₽</b>Заработано</div><div class="card">🧾<b>${money(p.earned+p.bonus-p.fine)}</b>К выплате</div></div>
+  <div class="card"><b>Сегодняшняя смена</b><br>${td.map(r=>`${hrs(r)} ${tag(r.platform)} ${PL[r.platform].a}`).join("<br>")||"Сегодня выходной"}</div>
+  <button class="big" onclick="go('sch')">📅 Отметить, когда могу выйти</button>`},
  async sch(){
   const boss=me.role=="boss";
   const seg=`<div class="seg"><button class="${mode=="week"?"on":""}" onclick="mode='week';go()">Неделя</button><button class="${mode=="month"?"on":""}" onclick="mode='month';go()">Месяц</button></div>`;
   if(mode=="week"){
    const rows=await api(`/api/schedule?date_from=${iso(wk)}&date_to=${iso(add(wk,6))}`);
    let h=`<h2>📅 График</h2>${seg}<div class="nav2"><button onclick="wk=add(wk,-7);go()">‹</button><b>${fmt(wk)} – ${fmt(add(wk,6))}</b><button onclick="wk=add(wk,7);go()">›</button></div>`;
-   for(let i=0;i<7;i++){const d=iso(add(wk,i));h+=`<div class="day"><div class="dn">${DN[i]}<small>${fmt(add(wk,i))}</small></div><div class="dr">${dayRows(rows,d)}</div></div>`}
-   return h+hint(boss)}
+   for(let i=0;i<7;i++){const d=iso(add(wk,i));h+=`<div class="day ${picked.has(d)?"sel":""}" ${boss||d<iso(new Date())?"":`onclick="pick('${d}')"`}><div class="dn">${DN[i]}<small>${fmt(add(wk,i))}</small></div><div class="dr">${dayRows(rows,d)}</div></div>`}
+   return h+(boss?"":panel())+hint(boss)}
   const y=mo.getFullYear(),m=mo.getMonth(),n=new Date(y,m+1,0).getDate(),off=(new Date(y,m,1).getDay()+6)%7;
   const rows=await api(`/api/schedule?date_from=${iso(mo)}&date_to=${iso(new Date(y,m,n))}`);
   let h=`<h2>📅 График</h2>${seg}<div class="nav2"><button onclick="mo=new Date(${y},${m-1},1);go()">‹</button><b style="text-transform:capitalize">${mo.toLocaleDateString("ru-RU",{month:"long",year:"numeric"})}</b><button onclick="mo=new Date(${y},${m+1},1);go()">›</button></div><div class="cal">`+DN.map(x=>`<small>${x}</small>`).join("")+"<span></span>".repeat(off);
   for(let d=1;d<=n;d++){const k=y+"-"+pad(m+1)+"-"+pad(d),rs=rows.filter(r=>r.date==k);
-   h+=`<button class="mday ${k==sel?"on":""}" onclick="sel='${k}';go()">${d}<small>${rs.length?(boss?rs.length+" чел.":rs[0].is_assigned?"✅":"⏳"):"·"}</small></button>`}
-  return h+`</div><h3>${sel.slice(8)}.${sel.slice(5,7)}</h3>`+dayRows(rows,sel)+hint(boss)},
+   h+=`<button class="mday ${picked.has(k)||(boss&&k==sel)?"on":""}" ${k<iso(new Date())&&!boss?"disabled":""} onclick="sel='${k}';${boss?"go()":`pick('${k}')`}">${d}<small>${rs.length?(boss?rs.length+" чел.":rs.some(r=>r.is_assigned)?"✅":"⏳"):"·"}</small></button>`}
+  return h+`</div><h3>${sel.slice(8)}.${sel.slice(5,7)}</h3>`+dayRows(rows,sel)+(boss?"":panel())+hint(boss)},
  async team(){
+  if(vid)return `<h2><span onclick="vid=0;go()" style="cursor:pointer">‹</span> Сотрудник</h2>`+await profView(vid);
   const st=await api("/api/staff");
-  return `<h2>👥 Команда</h2>`+(st.map(e=>`<div class="row">${av(e.name,e.photo)}<div class="g">${esc(e.name)}<small>ID: ${e.telegram_id}</small></div></div>`).join("")||"Пока никого. Сотрудники появятся после /start.")},
+  return `<h2>👥 Команда</h2>`+(st.map(e=>`<div class="row" onclick="vid=${e.telegram_id};pm=new Date();pm.setDate(1);go()">${av(e.name,e.photo)}<div class="g">${esc(e.name)}<small>ID: ${e.telegram_id} · нажмите, чтобы открыть профиль</small></div>›</div>`).join("")||"Пока никого. Сотрудники появятся после /start.")},
  async req(){
-  const rq=(await api("/api/requests")).filter(pass),boss=me.role=="boss";
+  const boss=me.role=="boss",rq=(await api("/api/requests")).filter(pass),staff=boss?await api("/api/staff"):[];
+  let form="";
+  if(!boss){const rows=(await api(`/api/schedule?date_from=${iso(new Date())}&date_to=${iso(add(new Date(),60))}`)).filter(r=>r.is_assigned);
+   form=`<div class="card f"><b>Обмен смены</b>${rows.length?`<select id="rs">${rows.map(r=>`<option value="${r.date}|${r.platform}">${r.date.slice(8)}.${r.date.slice(5,7)} · ${PL[r.platform].n} · ${hrs(r)}</option>`).join("")}</select><input id="rc" placeholder="Комментарий"><button class="big" onclick="newSwap()">Отправить начальнику</button>`:"У вас нет смен в графике, которые можно обменять."}</div>`}
   const chips=`<div class="chips">${RF[me.role].map(x=>`<button class="${rf==x[0]?"on":""}" onclick="rf='${x[0]}';go()">${x[1]}</button>`).join("")}</div>`;
-  const form=boss?"":`<button class="big" onclick="location.href='days.html'">📅 Отметить дни выхода</button>
-   <div class="card f"><b>Новая заявка</b><select id="rt"><option>Обмен</option><option>Выходной</option><option>На выход</option></select>
-   <input id="rd" type="date"><input id="rc" placeholder="Комментарий"><button class="big" onclick="newReq()">Отправить</button></div>`;
-  return `<h2>📝 Заявки</h2>${form}${chips}`+(rq.map(r=>`<div class="row">${av(r.name,r.photo)}<div class="g">${boss?esc(r.name)+"<br>":""}${esc(r.type)} • ${esc(r.date)}<small>${esc(r.comment)}</small></div>
-   ${boss&&r.status=="pending"?`<button onclick="decide(${r.id},'approved')">✅</button><button onclick="decide(${r.id},'rejected')">❌</button>`:`<span class="st ${r.status}">${ST[r.status]}</span>`}</div>`).join("")||"Заявок нет")},
+  const rrow=r=>{let a;
+   if(boss&&r.status=="pending")a=`<div class="f" style="width:100%"><select id="o${r.id}">${staff.filter(e=>e.telegram_id!=r.employee_id).map(e=>`<option value="${e.telegram_id}">${esc(e.name)}</option>`).join("")}</select><div class="row2"><button onclick="offer(${r.id})">Предложить замену</button><button onclick="rej(${r.id})">❌ Отклонить</button></div></div>`;
+   else if(r.status=="waiting"&&r.partner_id==me.id)a=`<div class="row2" style="width:100%"><button onclick="ans(${r.id},true)">✅ Могу</button><button onclick="ans(${r.id},false)">❌ Не могу</button></div>`;
+   else a=`<span class="st ${r.status}">${ST[r.status]}</span>`;
+   const pl=PL[r.platform]?PL[r.platform].n:"";
+   return `<div class="row" style="flex-wrap:wrap">${av(r.name,r.photo)}<div class="g">${esc(r.name)}<br>Обмен • ${esc(r.date)} · ${pl}<small>${r.partner_id==me.id&&r.status=="waiting"?"Вас просят взять эту смену. ":""}${esc(r.comment)}${r.partner_name?" · замена: "+esc(r.partner_name):""}</small></div>${a}</div>`};
+  return `<h2>📝 Заявки на обмен</h2>${form}${chips}`+(rq.map(rrow).join("")||"Заявок нет")},
  async fin(){
   const adj=await api("/api/adjustments"),boss=me.role=="boss";let form="";
   if(boss){const st=await api("/api/staff");
@@ -130,18 +158,12 @@ const V={
   return `<h2>❗ Штрафы</h2>${boss?"":`<div class="card"><b>Общая сумма</b><br><span class="${sum(adj)<0?"neg":"pos"}" style="font-size:28px">${money(sum(adj))}</span></div>`}${form}<h3>История</h3>`+
   (adj.map(a=>`<div class="row"><span style="font-size:22px">${a.type=="fine"?"❗":"🏆"}</span><div class="g">${boss?esc(a.name)+" • ":""}${esc(a.comment)||(a.type=="fine"?"Штраф":"Бонус")}<small>${esc((a.created_at||"").slice(0,10))}</small></div><b class="${a.type=="fine"?"neg":"pos"}">${a.type=="fine"?"−":"+"}${a.amount} ₽</b></div>`).join("")||"Пусто")},
  async prof(){
-  const who=`<div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">${me.role=="boss"?"Начальник":"Сотрудник"}</span> 👑</div></div>`;
-  if(sub){let body=INFO[sub]||"";
-   if(sub=="stat"||sub=="fin2"){const adj=await api("/api/adjustments"),rows=await api(`/api/schedule?date_from=${iso(add(new Date(),-30))}&date_to=${iso(new Date())}`);
-    const done=rows.filter(r=>r.is_assigned).length,fs=adj.filter(a=>a.type=="fine"),f=fs.reduce((x,a)=>x+a.amount,0),b=adj.filter(a=>a.type=="bonus").reduce((x,a)=>x+a.amount,0);
-    body=sub=="stat"?`Смен за 30 дней: <b>${done}</b><br>Часов: <b>${done*9}</b><br>Штрафов: <b>${fs.length}</b>`:`Бонусы: <b class="pos">+${b} ₽</b><br>Штрафы: <b class="neg">−${f} ₽</b><br>Итого: <b>${money(b-f)}</b>`}
-   return `<h2><span onclick="sub='';go()" style="cursor:pointer">‹</span> ${MENU.find(x=>x[0]==sub)[2]}</h2><div class="card">${body}</div>`}
-  return `<h2>👤 Профиль</h2>${who}`+(me.role=="boss"?`<div class="row" onclick="go('team')"><div class="g">👥 Моя команда</div>›</div>`:"")
-   +MENU.map(x=>`<div class="row" onclick="sub='${x[0]}';go()"><div class="g">${x[1]} ${x[2]}</div>›</div>`).join("")
-   +`<div class="row" style="border-color:#ffd800"><div class="g">👑 Премиум-доступ<small>Активен до 31.12.2026</small></div>›</div>`}
+  if(sub)return `<h2><span onclick="sub='';go()" style="cursor:pointer">‹</span> ${MENU.find(x=>x[0]==sub)[2]}</h2><div class="card">${INFO[sub]}</div>`;
+  const top=me.role=="boss"?`<div class="card who">${av(me.name,me.photo)}<div><b>${esc(me.name)}</b><br>ID: ${me.id}<br><span class="badge">Начальник</span> 👑</div></div><div class="row" onclick="go('team')"><div class="g">👥 Моя команда</div>›</div>`:await profView(me.id);
+  return `<h2>👤 Профиль</h2>${top}<h3> </h3>`+MENU.map(x=>`<div class="row" onclick="sub='${x[0]}';go()"><div class="g">${x[1]} ${x[2]}</div>›</div>`).join("")}
 };
 async function go(t){
- if(t)sub="";tab=t||tab;
+ if(t){sub="";vid=0}tab=t||tab;
  q("nav").innerHTML=TABS[me.role].map(x=>`<button class="${x[0]==tab?"on":""}" onclick="go('${x[0]}')"><span>${x[1]}</span>${x[2]}</button>`).join("");
  try{q("app").innerHTML=await V[tab]()}catch(e){q("app").innerHTML=`<p class="err">❌ ${esc(e.message)}</p>`}
 }
