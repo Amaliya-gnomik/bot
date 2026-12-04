@@ -143,23 +143,23 @@ async def new_adjustment(r: AdjReq, user=Depends(boss_only)):
     return {"ok": True}
 
 
-PAY_PER_HOUR = 250   # 3000 руб за смену 09:00-21:00 (12 часов) = 250 руб/час
+PAY_PER_HOUR = 250   # руб за полный час работы (по факту: от "пришёл" до "ушёл")
 MSK = datetime.timezone(datetime.timedelta(hours=3))   # время для отметок "пришёл/ушёл" - московское
 
 
+def worked_hours(s):
+    """Целые часы между "пришёл" и "ушёл". Меньше часа - 0 (не засчитывается)."""
+    try:
+        a = datetime.datetime.fromisoformat(s["checkin"])
+        b = datetime.datetime.fromisoformat(s["checkout"])
+    except (TypeError, ValueError):
+        return 0
+    return max(0, int((b - a).total_seconds() // 3600))
+
+
 def pay_stats(shifts):
-    """Часы и деньги по одобренным сменам. Ozon + Yandex на Логинова 1к2 в один день = одна смена."""
-    by_day = {}
-    for s in shifts:
-        by_day.setdefault(s["date"], []).append(s)
-    hours = 0
-    for rows in by_day.values():
-        h = sum(r["end_h"] - r["start_h"] for r in rows)
-        combo = {r["platform"]: r["end_h"] - r["start_h"] for r in rows
-                 if r["address"] == db.COMBO_ADDRESS and r["platform"] in ("Ozon", "Yandex")}
-        if len(combo) == 2:
-            h -= min(combo.values())
-        hours += h
+    """Часы и деньги по одобренным сменам: 250 руб за каждый полный отработанный час."""
+    hours = sum(worked_hours(s) for s in shifts)
     return hours, hours * PAY_PER_HOUR
 
 
