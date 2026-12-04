@@ -10,6 +10,17 @@ ROLES = ("boss", "employee")
 PLATFORMS = ("Ozon", "WB", "Yandex")
 ADJUSTMENT_TYPES = ("fine", "bonus")
 
+# Пункты выдачи (ПВЗ): (площадка, адрес). Адреса кроме Логинова 1к2 - пока примерные, поменяйте на свои.
+POINTS = [
+    ("Ozon", "Логинова 1к2"),
+    ("Yandex", "Логинова 1к2"),
+    ("Ozon", "ул. Мира, д. 10"),
+    ("WB", "ул. Ленина, д. 15"),
+    ("Yandex", "ул. Садовая, д. 8"),
+]
+# Если в один день выбраны Ozon И Yandex по этому адресу - это один комплекс: смена считается один раз.
+COMBO_ADDRESS = "Логинова 1к2"
+
 
 @contextmanager
 def get_db():
@@ -39,7 +50,7 @@ def init_db():
                 created_at  TEXT DEFAULT CURRENT_TIMESTAMP
             )""")
         cols = [r[1] for r in db.execute("PRAGMA table_info(availability)")]
-        if cols and "start_h" not in cols:
+        if cols and "review" not in cols:
             db.execute("DROP TABLE availability")   # старая версия таблицы (были только тестовые данные)
         db.execute("""
             CREATE TABLE IF NOT EXISTS availability (
@@ -47,11 +58,15 @@ def init_db():
                 employee_id INTEGER NOT NULL,
                 date        TEXT NOT NULL,
                 platform    TEXT NOT NULL CHECK (platform IN ('Ozon', 'WB', 'Yandex')),
+                address     TEXT NOT NULL DEFAULT '',
                 start_h     INTEGER NOT NULL DEFAULT 9,
                 end_h       INTEGER NOT NULL DEFAULT 21,
                 is_assigned INTEGER NOT NULL DEFAULT 0,
+                checkin     TEXT,
+                checkout    TEXT,
+                review      TEXT NOT NULL DEFAULT '',   -- '' / pending (в обработке) / approved / rejected
                 FOREIGN KEY (employee_id) REFERENCES employees (telegram_id),
-                UNIQUE (employee_id, date, platform)
+                UNIQUE (employee_id, date, platform, address)
             )""")
         db.execute("""
             CREATE TABLE IF NOT EXISTS adjustments (
@@ -91,22 +106,24 @@ def get_all_employees():
 
 # ---------------- ДОСТУПНОСТЬ ----------------
 
-def save_days(employee_id, dates, platforms, start_h=9, end_h=21):
-    """Отметки сотрудника: каждая дата x каждая площадка, с часами.
-    platforms=[] - снять отметки (смены, уже поставленные в график, не трогаем)."""
+def save_days(employee_id, dates, points, start_h=9, end_h=21):
+    """Отметки сотрудника: каждая дата x каждый ПВЗ, с часами.
+    points=[] - снять отметки (смены, уже поставленные в график, не трогаем).
+    points = [{"platform": "Ozon", "address": "Логинова 1к2"}, ...]"""
     with get_db() as db:
         for d in dates:
             db.execute("DELETE FROM availability WHERE employee_id = ? AND date = ? AND is_assigned = 0",
                        (employee_id, d))
-            for p in platforms:
-                db.execute("INSERT OR IGNORE INTO availability (employee_id, date, platform, start_h, end_h) "
-                           "VALUES (?, ?, ?, ?, ?)", (employee_id, d, p, start_h, end_h))
+            for p in points:
+                db.execute("INSERT OR IGNORE INTO availability (employee_id, date, platform, address, start_h, end_h) "
+                           "VALUES (?, ?, ?, ?, ?, ?)", (employee_id, d, p["platform"], p["address"], start_h, end_h))
 
 
 def get_availability(date_from: str = None, date_to: str = None, employee_id: int = None):
     """Доступность (с именами). Все параметры необязательны."""
     query = """
-        SELECT a.date, a.platform, a.is_assigned, e.telegram_id, e.name, e.photo, a.start_h, a.end_h
+        SELECT a.id, a.date, a.platform, a.address, a.is_assigned, a.checkin, a.checkout, a.review,
+               e.telegram_id, e.name, e.photo, a.start_h, a.end_h
         FROM availability a JOIN employees e ON e.telegram_id = a.employee_id
         WHERE 1 = 1
     """
@@ -132,12 +149,61 @@ def set_assigned(employee_id, date, assigned=True, platform=None):
         db.execute(q, params)
 
 
-def get_shifts(employee_id):
-    """Все смены, на которые сотрудника поставили в график."""
+def get_shifts(employee_id, approved_only=False):
+    """Смены, на которые сотрудника поставили в график (approved_only - только одобренные начальником)."""
+    q = ("SELECT date, platform, address, start_h, end_h, review FROM availability "
+         "WHERE employee_id = ? AND is_assigned = 1")
+    if approved_only:
+        q += " AND review = 'approved'"
     with get_db() as db:
-        rows = db.execute("SELECT date, platform, start_h, end_h FROM availability "
-                          "WHERE employee_id = ? AND is_assigned = 1 ORDER BY date", (employee_id,)).fetchall()
+        return [dict(r) for r in db.execute(q + " ORDER BY date", (employee_id,)).fetchall()]
+
+
+def get_row(rid):
+    with get_db() as db:
+        r = db.execute("SELECT * FROM availability WHERE id = ?", (rid,)).fetchone()
+        return dict(r) if r else None
+
+
+def set_checkin(rid, ts):
+    with get_db() as db:
+        db.execute("UPDATE availability SET checkin = ? WHERE id = ?", (ts, rid))
+
+
+def set_checkout(rid, ts):
+    """Ушёл со смены -> смена уходит начальнику на проверку (в обработке)."""
+    with get_db() as db:
+        db.execute("UPDATE availability SET checkout = ?, review = 'pending' WHERE id = ?", (ts, rid))
+
+
+def set_review(rid, status):
+    with get_db() as db:
+        db.execute("UPDATE availability SET review = ? WHERE id = ?", (status, rid))
+
+
+def get_reviews():
+    """Смены, ожидающие проверки начальником."""
+    with get_db() as db:
+        rows = db.execute("""SELECT a.*, e.name, e.photo FROM availability a
+            JOIN employees e ON e.telegram_id = a.employee_id
+            WHERE a.review = 'pending' ORDER BY a.date""").fetchall()
         return [dict(r) for r in rows]
+
+
+# ---------------- РЕКВИЗИТЫ ----------------
+
+def get_requisites(employee_id):
+    with get_db() as db:
+        r = db.execute("SELECT inn, snils, passport, card FROM requisites WHERE employee_id = ?",
+                       (employee_id,)).fetchone()
+        return dict(r) if r else {"inn": "", "snils": "", "passport": "", "card": ""}
+
+
+def save_requisites(employee_id, inn, snils, passport, card):
+    with get_db() as db:
+        db.execute("""INSERT INTO requisites (employee_id, inn, snils, passport, card) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(employee_id) DO UPDATE SET inn = excluded.inn, snils = excluded.snils,
+            passport = excluded.passport, card = excluded.card""", (employee_id, inn, snils, passport, card))
 
 
 # ---------------- ШТРАФЫ И БОНУСЫ ----------------
@@ -162,6 +228,8 @@ def get_adjustments(employee_id: int):
 def init_extra():
     init_db()
     with get_db() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS requisites (employee_id INTEGER PRIMARY KEY, "
+                   "inn TEXT, snils TEXT, passport TEXT, card TEXT)")
         try:
             db.execute("ALTER TABLE employees ADD COLUMN photo TEXT")
         except sqlite3.OperationalError:
@@ -212,16 +280,17 @@ def update_request(rid, status, partner_id=None):
 def do_swap(from_id, to_id, date, platform):
     """Смена переходит от одного сотрудника к другому (после согласия второго)."""
     with get_db() as db:
-        row = db.execute("SELECT start_h, end_h FROM availability WHERE employee_id = ? AND date = ? AND platform = ?",
+        row = db.execute("SELECT id, address, start_h, end_h FROM availability "
+                         "WHERE employee_id = ? AND date = ? AND platform = ? LIMIT 1",
                          (from_id, date, platform)).fetchone()
-        sh, eh = (row["start_h"], row["end_h"]) if row else (9, 21)
-        db.execute("DELETE FROM availability WHERE employee_id = ? AND date = ? AND platform = ?",
-                   (from_id, date, platform))
-        db.execute("""INSERT INTO availability (employee_id, date, platform, start_h, end_h, is_assigned)
-                      VALUES (?, ?, ?, ?, ?, 1)
-                      ON CONFLICT(employee_id, date, platform)
+        if not row:
+            return
+        db.execute("DELETE FROM availability WHERE id = ?", (row["id"],))
+        db.execute("""INSERT INTO availability (employee_id, date, platform, address, start_h, end_h, is_assigned)
+                      VALUES (?, ?, ?, ?, ?, ?, 1)
+                      ON CONFLICT(employee_id, date, platform, address)
                       DO UPDATE SET is_assigned = 1, start_h = excluded.start_h, end_h = excluded.end_h""",
-                   (to_id, date, platform, sh, eh))
+                   (to_id, date, platform, row["address"], row["start_h"], row["end_h"]))
 
 
 def get_all_adjustments():
