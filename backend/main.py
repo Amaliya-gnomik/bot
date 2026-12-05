@@ -1,6 +1,7 @@
 # main.py - сервер FastAPI. Он же запускает бота. Именно этот файл запускает Render.
 
 import asyncio
+import base64
 import datetime
 import hashlib
 import hmac
@@ -9,7 +10,7 @@ import time
 from contextlib import asynccontextmanager
 from urllib.parse import parse_qsl
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from aiogram.types import MenuButtonWebApp, WebAppInfo
@@ -63,6 +64,8 @@ def current_user(x_init_data: str = Header(default="")):
     role = "boss" if user["id"] == BOSS_ID else "employee"
     db.add_employee(user["id"], name, role)
     db.set_photo(user["id"], user.get("photo_url"))
+    if user["id"] == BOSS_ID and user.get("username"):
+        globals()["BOSS_USERNAME"] = user["username"]   # запоминаем, чтобы дать сотрудникам ссылку на личку
     user["name"] = name
     return user
 
@@ -84,15 +87,22 @@ def boss_only(user=Depends(current_user)):
 
 
 async def tell(uid, text):
+    """Уведомление: сохраняем в приложении (Профиль -> Уведомления) и шлём в чат Telegram."""
+    db.add_notification(uid, text)
     try:
         await bot.send_message(uid, text)
     except Exception:
         pass
 
 
+async def notify_boss(text):
+    await tell(BOSS_ID, text)
+
+
 @app.get("/api/me")
 async def me(user=Depends(current_user)):
-    return {"id": user["id"], "name": user["name"], "photo": user.get("photo_url"),
+    return {"id": user["id"], "name": user["name"], "photo": (db.get_employee(user["id"]) or {}).get("photo") or user.get("photo_url"),
+            "support": f"https://t.me/{BOSS_USERNAME}" if BOSS_USERNAME else f"tg://user?id={BOSS_ID}",
             "role": "boss" if user["id"] == BOSS_ID else "employee",
             "points": [{"platform": p, "address": a} for p, a in db.POINTS]}
 
@@ -111,7 +121,12 @@ class AssignReq(BaseModel):
 
 @app.post("/api/assign")
 async def assign(r: AssignReq, user=Depends(boss_only)):
-    db.set_assigned(r.employee_id, r.date, r.assigned, r.platform)
+    try:
+        removed = db.set_assigned(r.employee_id, r.date, r.assigned, r.platform)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    for uid, plat, addr in removed:
+        await tell(uid, f"ℹ️ Пункт {plat} · {addr} на {r.date} занят другим сотрудником, ваша заявка на него снята.")
     await tell(r.employee_id, ("✅ Вас поставили в график: " if r.assigned else "❌ Смена снята: ") + f"{r.date} ({r.platform})")
     return {"ok": True}
 
@@ -178,6 +193,7 @@ class DaysReq(BaseModel):
     points: list[Pt]
     start_h: int = 9
     end_h: int = 21
+    off: bool = False
 
 
 @app.post("/api/days")
@@ -196,10 +212,12 @@ async def days_save(r: DaysReq, user=Depends(current_user)):
         if day < yesterday:
             raise HTTPException(400, "Нельзя выбрать прошедший день")
         dates.append(day.isoformat())
-    db.save_days(user["id"], dates, [p.model_dump() for p in r.points], r.start_h, r.end_h)
-    if user["id"] != BOSS_ID and r.points:
-        await notify_boss(f"📅 {user['name']} отметил(а) выходы: {len(dates)} дн.")
-    return {"ok": True}
+    if not r.off and not r.points:
+        raise HTTPException(400, "Выберите хотя бы один пункт")
+    skipped = db.save_days(user["id"], dates, [p.model_dump() for p in r.points], r.start_h, r.end_h, r.off)
+    if user["id"] != BOSS_ID:
+        await notify_boss(f"📅 {user['name']} отметил(а) {'выходной' if r.off else 'выходы'}: {len(dates)} дн.")
+    return {"ok": True, "skipped": skipped}
 
 
 @app.get("/api/profile")
@@ -218,7 +236,8 @@ async def profile(emp_id: int = 0, user=Depends(current_user)):
             "pending": sum(1 for s in shifts if s["review"] == "pending"),
             "bonus": sum(a["amount"] for a in adj if a["type"] == "bonus"),
             "fine": sum(a["amount"] for a in adj if a["type"] == "fine"),
-            "fine_count": sum(1 for a in adj if a["type"] == "fine")}
+            "fine_count": sum(1 for a in adj if a["type"] == "fine"),
+            "personal": db.get_personal(emp_id)}
 
 
 # ---------- Смена: пришёл / ушёл / проверка ----------
@@ -361,3 +380,87 @@ async def answer(rid: int, a: Answer, user=Depends(current_user)):
         db.update_request(rid, "pending", None)
         await notify_boss(f"⚠️ {user['name']} не может взять смену {req['date']}. Выберите другого сотрудника.")
     return {"ok": True}
+
+
+# ================= Выходные, занятые ПВЗ, отклонение заявок =================
+BOSS_USERNAME = ""
+
+
+@app.get("/api/dayoffs")
+async def dayoffs(date_from: str, date_to: str, user=Depends(current_user)):
+    return db.get_dayoffs(date_from, date_to, None if user["id"] == BOSS_ID else user["id"])
+
+
+@app.get("/api/taken")
+async def taken(date_from: str, date_to: str, user=Depends(current_user)):
+    return db.get_taken(date_from, date_to)
+
+
+@app.post("/api/availability/reject")
+async def reject_row(r: RowId, user=Depends(boss_only)):
+    row = db.get_row(r.id)
+    if not row or row["is_assigned"]:
+        raise HTTPException(400, "Заявка не найдена")
+    db.delete_row(r.id)
+    await tell(row["employee_id"], f"❌ Ваша заявка на выход {row['date']} ({row['platform']} · {row['address']}) отклонена.")
+    return {"ok": True}
+
+
+# ================= Уведомления в приложении =================
+@app.get("/api/notifications")
+async def notifications(user=Depends(current_user)):
+    items, unread = db.get_notifications(user["id"])
+    return {"items": items, "unread": unread}
+
+
+@app.post("/api/notifications/read")
+async def notifications_read(user=Depends(current_user)):
+    db.mark_notifications_read(user["id"])
+    return {"ok": True}
+
+
+# ================= Личные данные и аватарка =================
+class Personal(BaseModel):
+    first_name: str = ""
+    last_name: str = ""
+    age: str = ""
+
+
+class Ava(BaseModel):
+    data: str | None = None
+
+
+@app.get("/api/personal")
+async def personal_get(emp_id: int = 0, user=Depends(current_user)):
+    emp_id = emp_id or user["id"]
+    if emp_id != user["id"] and user["id"] != BOSS_ID:
+        raise HTTPException(403, "Нет доступа")
+    return db.get_personal(emp_id)
+
+
+@app.post("/api/personal")
+async def personal_save(p: Personal, user=Depends(current_user)):
+    age = p.age.strip()
+    if age and (not age.isdigit() or not 5 <= int(age) <= 100):
+        raise HTTPException(400, "Возраст указан неверно")
+    db.save_personal(user["id"], p.first_name.strip()[:40], p.last_name.strip()[:40], age)
+    return {"ok": True}
+
+
+@app.post("/api/avatar")
+async def avatar_set(a: Ava, user=Depends(current_user)):
+    if a.data is None:
+        db.reset_avatar(user["id"], user.get("photo_url"))
+    else:
+        if not a.data.startswith("data:image/") or "," not in a.data or len(a.data) > 250_000:
+            raise HTTPException(400, "Неверная картинка")
+        db.set_avatar(user["id"], a.data, int(time.time()))
+    return {"ok": True}
+
+
+@app.get("/api/avatar/{uid}")
+async def avatar_get(uid: int):
+    data = db.get_avatar(uid)
+    if not data:
+        raise HTTPException(404, "Нет аватарки")
+    return Response(content=base64.b64decode(data.split(",", 1)[1]), media_type="image/jpeg")
