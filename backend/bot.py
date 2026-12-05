@@ -140,7 +140,10 @@ async def cb_assign(call: CallbackQuery):
     if not rows:
         return await call.answer("Запись не найдена (сотрудник её снял)", show_alert=True)
     new_state = not rows[0]["is_assigned"]
-    db.set_assigned(emp_id, date, new_state)
+    try:
+        db.set_assigned(emp_id, date, new_state)
+    except ValueError as e:
+        return await call.answer(str(e), show_alert=True)
     msg = (f"✅ Вас поставили в график: {pretty(date)}, {PLATFORM_RU[rows[0]['platform']]}"
            if new_state else f"❌ Ваша смена {pretty(date)} снята.")
     try:
