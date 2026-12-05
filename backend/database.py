@@ -97,28 +97,42 @@ def add_employee(telegram_id: int, name: str, role: str = "employee"):
 
 def get_employee(telegram_id: int):
     with get_db() as db:
-        row = db.execute("SELECT * FROM employees WHERE telegram_id = ?", (telegram_id,)).fetchone()
+        row = db.execute("SELECT telegram_id, name, role, created_at, photo FROM employees WHERE telegram_id = ?", (telegram_id,)).fetchone()
         return dict(row) if row else None
 
 
 def get_all_employees():
     with get_db() as db:
-        return [dict(r) for r in db.execute("SELECT * FROM employees ORDER BY name").fetchall()]
+        return [dict(r) for r in db.execute("SELECT e.telegram_id, e.name, e.role, e.photo, p.first_name, p.last_name, p.age FROM employees e "
+            "LEFT JOIN profiles p ON p.employee_id = e.telegram_id ORDER BY e.name").fetchall()]
 
 
 # ---------------- ДОСТУПНОСТЬ ----------------
 
-def save_days(employee_id, dates, points, start_h=9, end_h=21):
-    """Отметки сотрудника: каждая дата x каждый ПВЗ, с часами.
-    points=[] - снять отметки (смены, уже поставленные в график, не трогаем).
-    points = [{"platform": "Ozon", "address": "Логинова 1к2"}, ...]"""
+def save_days(employee_id, dates, points, start_h=9, end_h=21, off=False):
+    """Отметки сотрудника на выбранные даты.
+    off=True - отмечает "выходной"; иначе - выходы на ПВЗ (points) с часами.
+    ПВЗ, который в этот день уже занят другим сотрудником (стоит в графике), пропускается.
+    Возвращает, сколько пунктов пропущено."""
+    skipped = 0
     with get_db() as db:
         for d in dates:
             db.execute("DELETE FROM availability WHERE employee_id = ? AND date = ? AND is_assigned = 0",
                        (employee_id, d))
+            if off:
+                db.execute("INSERT OR IGNORE INTO days_off (employee_id, date) VALUES (?, ?)", (employee_id, d))
+                continue
+            db.execute("DELETE FROM days_off WHERE employee_id = ? AND date = ?", (employee_id, d))
             for p in points:
+                busy = db.execute("SELECT 1 FROM availability WHERE date = ? AND platform = ? AND address = ? "
+                                  "AND is_assigned = 1 AND employee_id != ?",
+                                  (d, p["platform"], p["address"], employee_id)).fetchone()
+                if busy:
+                    skipped += 1
+                    continue
                 db.execute("INSERT OR IGNORE INTO availability (employee_id, date, platform, address, start_h, end_h) "
                            "VALUES (?, ?, ?, ?, ?, ?)", (employee_id, d, p["platform"], p["address"], start_h, end_h))
+    return skipped
 
 
 def get_availability(date_from: str = None, date_to: str = None, employee_id: int = None):
@@ -142,13 +156,56 @@ def get_availability(date_from: str = None, date_to: str = None, employee_id: in
 
 
 def set_assigned(employee_id, date, assigned=True, platform=None):
-    """Начальник ставит сотрудника в график / снимает (по площадке или на весь день)."""
-    q = "UPDATE availability SET is_assigned = ? WHERE employee_id = ? AND date = ?"
-    params = [1 if assigned else 0, employee_id, date]
+    """Начальник ставит сотрудника в график / снимает.
+    Один ПВЗ в один день - один сотрудник: если место уже занято, будет ошибка ValueError.
+    Когда сотрудника поставили, заявки других на этот же ПВЗ и день убираются.
+    Возвращает список (id, площадка, адрес) тех, у кого заявку убрали."""
+    q = "SELECT id, platform, address FROM availability WHERE employee_id = ? AND date = ?"
+    params = [employee_id, date]
     if platform:
         q += " AND platform = ?"; params.append(platform)
+    removed = []
     with get_db() as db:
-        db.execute(q, params)
+        for r in db.execute(q, params).fetchall():
+            if assigned:
+                busy = db.execute("SELECT 1 FROM availability WHERE date = ? AND platform = ? AND address = ? "
+                                  "AND is_assigned = 1 AND employee_id != ?",
+                                  (date, r["platform"], r["address"], employee_id)).fetchone()
+                if busy:
+                    raise ValueError("Этот пункт на эту дату уже занят другим сотрудником")
+            db.execute("UPDATE availability SET is_assigned = ? WHERE id = ?", (1 if assigned else 0, r["id"]))
+            if assigned:
+                for o in db.execute("SELECT employee_id FROM availability WHERE date = ? AND platform = ? "
+                                    "AND address = ? AND is_assigned = 0 AND employee_id != ?",
+                                    (date, r["platform"], r["address"], employee_id)).fetchall():
+                    removed.append((o["employee_id"], r["platform"], r["address"]))
+                db.execute("DELETE FROM availability WHERE date = ? AND platform = ? AND address = ? "
+                           "AND is_assigned = 0 AND employee_id != ?",
+                           (date, r["platform"], r["address"], employee_id))
+    return removed
+
+
+def delete_row(rid):
+    with get_db() as db:
+        db.execute("DELETE FROM availability WHERE id = ?", (rid,))
+
+
+def get_taken(date_from, date_to):
+    """Занятые ПВЗ (кто-то уже стоит в графике): список 'дата|площадка|адрес'."""
+    with get_db() as db:
+        rows = db.execute("SELECT date, platform, address FROM availability "
+                          "WHERE is_assigned = 1 AND date >= ? AND date <= ?", (date_from, date_to)).fetchall()
+        return [f"{r['date']}|{r['platform']}|{r['address']}" for r in rows]
+
+
+def get_dayoffs(date_from, date_to, employee_id=None):
+    q = ("SELECT d.employee_id, d.date, e.name FROM days_off d JOIN employees e ON e.telegram_id = d.employee_id "
+         "WHERE d.date >= ? AND d.date <= ?")
+    params = [date_from, date_to]
+    if employee_id:
+        q += " AND d.employee_id = ?"; params.append(employee_id)
+    with get_db() as db:
+        return [dict(r) for r in db.execute(q, params).fetchall()]
 
 
 def get_shifts(employee_id, approved_only=False):
@@ -230,6 +287,18 @@ def get_adjustments(employee_id: int):
 def init_extra():
     init_db()
     with get_db() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS days_off (employee_id INTEGER NOT NULL, date TEXT NOT NULL, "
+                   "PRIMARY KEY (employee_id, date))")
+        db.execute("CREATE TABLE IF NOT EXISTS profiles (employee_id INTEGER PRIMARY KEY, "
+                   "first_name TEXT, last_name TEXT, age TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                   "employee_id INTEGER NOT NULL, text TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, "
+                   "is_read INTEGER NOT NULL DEFAULT 0)")
+        for col in ("avatar TEXT", "custom_photo INTEGER NOT NULL DEFAULT 0"):
+            try:
+                db.execute("ALTER TABLE employees ADD COLUMN " + col)
+            except sqlite3.OperationalError:
+                pass
         db.execute("CREATE TABLE IF NOT EXISTS requisites (employee_id INTEGER PRIMARY KEY, "
                    "inn TEXT, snils TEXT, passport TEXT, card TEXT)")
         try:
@@ -306,4 +375,60 @@ def set_photo(telegram_id, url):
     """Запоминает аватарку сотрудника из Telegram."""
     if url:
         with get_db() as db:
-            db.execute("UPDATE employees SET photo = ? WHERE telegram_id = ?", (url, telegram_id))
+            db.execute("UPDATE employees SET photo = ? WHERE telegram_id = ? AND custom_photo = 0", (url, telegram_id))
+
+
+# ---------------- УВЕДОМЛЕНИЯ В ПРИЛОЖЕНИИ ----------------
+
+def add_notification(employee_id, text):
+    with get_db() as db:
+        db.execute("INSERT INTO notifications (employee_id, text) VALUES (?, ?)", (employee_id, text))
+
+
+def get_notifications(employee_id):
+    with get_db() as db:
+        rows = db.execute("SELECT id, text, created_at, is_read FROM notifications WHERE employee_id = ? "
+                          "ORDER BY id DESC LIMIT 50", (employee_id,)).fetchall()
+        unread = db.execute("SELECT COUNT(*) FROM notifications WHERE employee_id = ? AND is_read = 0",
+                            (employee_id,)).fetchone()[0]
+        return [dict(r) for r in rows], unread
+
+
+def mark_notifications_read(employee_id):
+    with get_db() as db:
+        db.execute("UPDATE notifications SET is_read = 1 WHERE employee_id = ?", (employee_id,))
+
+
+# ---------------- ЛИЧНЫЕ ДАННЫЕ И АВАТАРКА ----------------
+
+def get_personal(employee_id):
+    with get_db() as db:
+        r = db.execute("SELECT first_name, last_name, age FROM profiles WHERE employee_id = ?", (employee_id,)).fetchone()
+        return dict(r) if r else {"first_name": "", "last_name": "", "age": ""}
+
+
+def save_personal(employee_id, first_name, last_name, age):
+    with get_db() as db:
+        db.execute("""INSERT INTO profiles (employee_id, first_name, last_name, age) VALUES (?, ?, ?, ?)
+            ON CONFLICT(employee_id) DO UPDATE SET first_name = excluded.first_name,
+            last_name = excluded.last_name, age = excluded.age""", (employee_id, first_name, last_name, age))
+
+
+def set_avatar(employee_id, data_url, version):
+    """Своя аватарка (вместо телеграмовской). Картинка хранится в базе, показывается по адресу /api/avatar/ID."""
+    with get_db() as db:
+        db.execute("UPDATE employees SET avatar = ?, photo = ?, custom_photo = 1 WHERE telegram_id = ?",
+                   (data_url, f"/api/avatar/{employee_id}?v={version}", employee_id))
+
+
+def reset_avatar(employee_id, telegram_photo):
+    """Вернуть фото из Telegram."""
+    with get_db() as db:
+        db.execute("UPDATE employees SET avatar = NULL, custom_photo = 0, photo = ? WHERE telegram_id = ?",
+                   (telegram_photo, employee_id))
+
+
+def get_avatar(employee_id):
+    with get_db() as db:
+        r = db.execute("SELECT avatar FROM employees WHERE telegram_id = ?", (employee_id,)).fetchone()
+        return r["avatar"] if r else None
